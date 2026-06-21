@@ -46,6 +46,8 @@ private:
   void startSdr();
   void stopSdr();
   void applyLiveConfig();
+  void applyDeviceCapabilities();
+  void snapRfControlsToCapabilities();
   void startDsp();
   void stopDsp();
   void dspLoop();
@@ -82,18 +84,22 @@ private:
 
   QComboBox *deviceCombo_ = nullptr;
   QDoubleSpinBox *frequencySpin_ = nullptr;
-  QDoubleSpinBox *sampleRateSpin_ = nullptr;
-  QDoubleSpinBox *bandwidthSpin_ = nullptr;
+  QComboBox *sampleRateCombo_ = nullptr;
+  QComboBox *bandwidthCombo_ = nullptr;
   QDoubleSpinBox *gainSpin_ = nullptr;
+  QSlider *gainSlider_ = nullptr;
   QComboBox *fftSizeCombo_ = nullptr;
   QComboBox *modeCombo_ = nullptr;
   QCheckBox *autoTuneCheck_ = nullptr;
   QDoubleSpinBox *detectorThresholdSpin_ = nullptr;
   QDoubleSpinBox *squelchSpin_ = nullptr;
-  QDoubleSpinBox *demodCreatePowerSpin_ = nullptr;
   QDoubleSpinBox *amBandwidthSpin_ = nullptr;
   QDoubleSpinBox *nfmBandwidthSpin_ = nullptr;
   QDoubleSpinBox *wfmBandwidthSpin_ = nullptr;
+  QSlider *squelchSlider_ = nullptr;
+  QSlider *amBandwidthSlider_ = nullptr;
+  QSlider *nfmBandwidthSlider_ = nullptr;
+  QSlider *wfmBandwidthSlider_ = nullptr;
   QPushButton *startButton_ = nullptr;
   QPushButton *stopButton_ = nullptr;
   QPushButton *recordButton_ = nullptr;
@@ -110,7 +116,6 @@ private:
   std::atomic<double> tunedHz_{433.0e6};
   std::atomic<float> detectorThresholdDb_{12.0f};
   std::atomic<float> squelchLevelDb_{-55.0f};
-  std::atomic<float> demodCreatePowerDb_{-65.0f};
   std::atomic<double> amBandwidthHz_{10000.0};
   std::atomic<double> nfmBandwidthHz_{12500.0};
   std::atomic<double> wfmBandwidthHz_{180000.0};
@@ -133,6 +138,10 @@ private:
   bool updatingDemodTable_ = false;
   std::mutex configMutex_;
   std::string currentDeviceLabel_;
+  std::vector<double> allowedSampleRates_;
+  std::vector<double> allowedBandwidths_;
+  bool applyingRfPreset_ = false;
+  double gainStepDb_ = 1.0;
 };
 
 } // namespace ui

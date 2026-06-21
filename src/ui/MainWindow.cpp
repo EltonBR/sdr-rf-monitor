@@ -14,8 +14,10 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QLocale>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
@@ -44,6 +46,48 @@ constexpr int kDemodColOpen = 6;
 constexpr int kMaxNfmDemods = 8;
 constexpr double kDemodDeadzoneHz = 30000.0;
 constexpr int kDemodRemoveAfterMissedFrames = 50;
+
+double nearestPreset(double value, const std::vector<double> &presets) {
+  if (presets.empty()) {
+    return value;
+  }
+  return *std::min_element(presets.begin(), presets.end(), [&](double a, double b) {
+    return std::abs(a - value) < std::abs(b - value);
+  });
+}
+
+void setCDecimalLocale(QDoubleSpinBox *spin) {
+  spin->setLocale(QLocale::c());
+}
+
+double comboValue(const QComboBox *combo, double fallback = 0.0) {
+  return combo && combo->currentIndex() >= 0 ? combo->currentData().toDouble() : fallback;
+}
+
+void setComboByValue(QComboBox *combo, double value) {
+  if (!combo || combo->count() == 0) {
+    return;
+  }
+  int best = 0;
+  double bestError = std::abs(combo->itemData(0).toDouble() - value);
+  for (int i = 1; i < combo->count(); ++i) {
+    const double error = std::abs(combo->itemData(i).toDouble() - value);
+    if (error < bestError) {
+      best = i;
+      bestError = error;
+    }
+  }
+  combo->setCurrentIndex(best);
+}
+
+void fillCombo(QComboBox *combo, const std::vector<double> &values, double scale, const QString &suffix, int decimals, double preferred) {
+  QSignalBlocker blocker(combo);
+  combo->clear();
+  for (double value : values) {
+    combo->addItem(QString("%1 %2").arg(value / scale, 0, 'f', decimals).arg(suffix), value);
+  }
+  setComboByValue(combo, preferred);
+}
 
 struct RuntimeNfmDemod {
   int id = 0;
@@ -193,6 +237,7 @@ private:
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   buildUi();
   refreshDevices();
+  loadSettings();
   audio_.start();
   startDsp();
 
@@ -213,29 +258,60 @@ void MainWindow::buildUi() {
   auto *root = new QHBoxLayout(central);
   auto *controls = new QVBoxLayout();
   auto *form = new QFormLayout();
+  auto makeSliderControl = [](QDoubleSpinBox *spin, QSlider **sliderOut) {
+    auto *container = new QWidget();
+    auto *layout = new QHBoxLayout(container);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *slider = new QSlider(Qt::Horizontal);
+    slider->setRange(static_cast<int>(std::round(spin->minimum() * 10.0)), static_cast<int>(std::round(spin->maximum() * 10.0)));
+    slider->setSingleStep(1);
+    slider->setPageStep(10);
+    slider->setValue(static_cast<int>(std::round(spin->value() * 10.0)));
+    layout->addWidget(slider, 1);
+    layout->addWidget(spin, 0);
+    QObject::connect(slider, &QSlider::valueChanged, spin, [spin](int value) {
+      spin->setValue(value / 10.0);
+    });
+    QObject::connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), slider, [slider](double value) {
+      QSignalBlocker blocker(slider);
+      slider->setValue(static_cast<int>(std::round(value * 10.0)));
+    });
+    *sliderOut = slider;
+    return container;
+  };
+  auto makeGainSliderControl = [](QDoubleSpinBox *spin, QSlider **sliderOut) {
+    auto *container = new QWidget();
+    auto *layout = new QHBoxLayout(container);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *slider = new QSlider(Qt::Horizontal);
+    layout->addWidget(slider, 1);
+    layout->addWidget(spin, 0);
+    QObject::connect(slider, &QSlider::valueChanged, spin, [spin](int value) {
+      spin->setValue(value);
+    });
+    QObject::connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), slider, [slider](double value) {
+      QSignalBlocker blocker(slider);
+      slider->setValue(static_cast<int>(std::round(value)));
+    });
+    *sliderOut = slider;
+    return container;
+  };
 
   deviceCombo_ = new QComboBox();
   frequencySpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(frequencySpin_);
   frequencySpin_->setRange(0.1, 6000.0);
   frequencySpin_->setValue(433.0);
   frequencySpin_->setDecimals(6);
   frequencySpin_->setSuffix(" MHz");
 
-  sampleRateSpin_ = new QDoubleSpinBox();
-  sampleRateSpin_->setRange(0.048, 20.0);
-  sampleRateSpin_->setValue(2.4);
-  sampleRateSpin_->setDecimals(3);
-  sampleRateSpin_->setSuffix(" MS/s");
-
-  bandwidthSpin_ = new QDoubleSpinBox();
-  bandwidthSpin_->setRange(0.048, 20.0);
-  bandwidthSpin_->setValue(2.4);
-  bandwidthSpin_->setDecimals(3);
-  bandwidthSpin_->setSuffix(" MHz");
-
+  sampleRateCombo_ = new QComboBox();
+  bandwidthCombo_ = new QComboBox();
   gainSpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(gainSpin_);
   gainSpin_->setRange(0.0, 80.0);
-  gainSpin_->setValue(20.0);
+  gainSpin_->setValue(35.0);
+  gainSpin_->setDecimals(1);
   gainSpin_->setSuffix(" dB");
 
   fftSizeCombo_ = new QComboBox();
@@ -252,52 +328,56 @@ void MainWindow::buildUi() {
   autoTuneCheck_->setChecked(true);
 
   detectorThresholdSpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(detectorThresholdSpin_);
   detectorThresholdSpin_->setRange(1.0, 60.0);
   detectorThresholdSpin_->setValue(12.0);
   detectorThresholdSpin_->setSuffix(" dB");
 
   squelchSpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(squelchSpin_);
   squelchSpin_->setRange(-120.0, 0.0);
   squelchSpin_->setValue(-55.0);
+  squelchSpin_->setSingleStep(0.1);
+  squelchSpin_->setDecimals(1);
   squelchSpin_->setSuffix(" dBFS");
 
-  demodCreatePowerSpin_ = new QDoubleSpinBox();
-  demodCreatePowerSpin_->setRange(-120.0, 0.0);
-  demodCreatePowerSpin_->setValue(-65.0);
-  demodCreatePowerSpin_->setSuffix(" dBFS");
-
   amBandwidthSpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(amBandwidthSpin_);
   amBandwidthSpin_->setRange(1.0, 50.0);
   amBandwidthSpin_->setValue(10.0);
   amBandwidthSpin_->setDecimals(1);
+  amBandwidthSpin_->setSingleStep(0.1);
   amBandwidthSpin_->setSuffix(" kHz");
 
   nfmBandwidthSpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(nfmBandwidthSpin_);
   nfmBandwidthSpin_->setRange(3.0, 50.0);
   nfmBandwidthSpin_->setValue(12.5);
   nfmBandwidthSpin_->setDecimals(1);
+  nfmBandwidthSpin_->setSingleStep(0.1);
   nfmBandwidthSpin_->setSuffix(" kHz");
 
   wfmBandwidthSpin_ = new QDoubleSpinBox();
+  setCDecimalLocale(wfmBandwidthSpin_);
   wfmBandwidthSpin_->setRange(50.0, 300.0);
   wfmBandwidthSpin_->setValue(180.0);
-  wfmBandwidthSpin_->setDecimals(0);
+  wfmBandwidthSpin_->setDecimals(1);
+  wfmBandwidthSpin_->setSingleStep(0.1);
   wfmBandwidthSpin_->setSuffix(" kHz");
 
   form->addRow("SDR", deviceCombo_);
   form->addRow("Frequencia central", frequencySpin_);
-  form->addRow("Sample rate", sampleRateSpin_);
-  form->addRow("Bandwidth", bandwidthSpin_);
-  form->addRow("Gain", gainSpin_);
+  form->addRow("Sample rate", sampleRateCombo_);
+  form->addRow("Bandwidth", bandwidthCombo_);
+  form->addRow("Gain", makeGainSliderControl(gainSpin_, &gainSlider_));
   form->addRow("FFT size", fftSizeCombo_);
   form->addRow("Modo", modeCombo_);
   form->addRow("Auto Tune", autoTuneCheck_);
   form->addRow("Detector", detectorThresholdSpin_);
-  form->addRow("Squelch", squelchSpin_);
-  form->addRow("Novo demod min", demodCreatePowerSpin_);
-  form->addRow("BW AM", amBandwidthSpin_);
-  form->addRow("BW NFM", nfmBandwidthSpin_);
-  form->addRow("BW WFM", wfmBandwidthSpin_);
+  form->addRow("Squelch", makeSliderControl(squelchSpin_, &squelchSlider_));
+  form->addRow("BW AM", makeSliderControl(amBandwidthSpin_, &amBandwidthSlider_));
+  form->addRow("BW NFM", makeSliderControl(nfmBandwidthSpin_, &nfmBandwidthSlider_));
+  form->addRow("BW WFM", makeSliderControl(wfmBandwidthSpin_, &wfmBandwidthSlider_));
   controls->addLayout(form);
 
   startButton_ = new QPushButton("Iniciar SDR");
@@ -344,7 +424,6 @@ void MainWindow::buildUi() {
   setCentralWidget(central);
   resize(1180, 720);
   setWindowTitle("SDR RF Monitor");
-  loadSettings();
 
   connect(startButton_, &QPushButton::clicked, this, [this] {
     if (source_.running()) {
@@ -352,6 +431,10 @@ void MainWindow::buildUi() {
     } else {
       startSdr();
     }
+  });
+  connect(deviceCombo_, &QComboBox::currentIndexChanged, this, [this] {
+    applyDeviceCapabilities();
+    saveSettings();
   });
   connect(recordButton_, &QPushButton::clicked, this, [this] {
     recordingEnabled_ = !recordingEnabled_.load();
@@ -368,19 +451,26 @@ void MainWindow::buildUi() {
     applyLiveConfig();
     saveSettings();
   });
-  connect(sampleRateSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double msps) {
-    sampleRate_ = msps * 1.0e6;
+  connect(sampleRateCombo_, &QComboBox::currentIndexChanged, this, [this] {
+    sampleRate_ = comboValue(sampleRateCombo_, sampleRate_.load());
     applyLiveConfig();
     saveSettings();
   });
-  connect(bandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { applyLiveConfig(); saveSettings(); });
-  connect(gainSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this] { applyLiveConfig(); saveSettings(); });
+  connect(bandwidthCombo_, &QComboBox::currentIndexChanged, this, [this] { applyLiveConfig(); saveSettings(); });
+  connect(gainSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double value) {
+    const double snapped = std::round(value / gainStepDb_) * gainStepDb_;
+    if (std::abs(snapped - value) > 1.0e-6) {
+      QSignalBlocker blocker(gainSpin_);
+      gainSpin_->setValue(snapped);
+    }
+    applyLiveConfig();
+    saveSettings();
+  });
   connect(fftSizeCombo_, &QComboBox::currentIndexChanged, this, [this] { fftSize_ = fftSizeCombo_->currentData().toInt(); saveSettings(); });
   connect(modeCombo_, &QComboBox::currentIndexChanged, this, [this] { mode_ = modeCombo_->currentIndex(); saveSettings(); });
   connect(autoTuneCheck_, &QCheckBox::toggled, this, [this](bool on) { autoTune_ = on; saveSettings(); });
   connect(detectorThresholdSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { detectorThresholdDb_ = static_cast<float>(v); saveSettings(); });
   connect(squelchSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { squelchLevelDb_ = static_cast<float>(v); saveSettings(); });
-  connect(demodCreatePowerSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { demodCreatePowerDb_ = static_cast<float>(v); saveSettings(); });
   connect(amBandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { amBandwidthHz_ = v * 1000.0; saveSettings(); });
   connect(nfmBandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { nfmBandwidthHz_ = v * 1000.0; saveSettings(); });
   connect(wfmBandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { wfmBandwidthHz_ = v * 1000.0; saveSettings(); });
@@ -398,6 +488,103 @@ void MainWindow::refreshDevices() {
   } else {
     log(QString("%1 SDR(s) detectado(s).").arg(devices.size()));
   }
+  applyDeviceCapabilities();
+}
+
+void MainWindow::applyDeviceCapabilities() {
+  if (deviceCombo_->currentIndex() < 0) {
+    return;
+  }
+
+  const QString args = deviceCombo_->currentData().toString().toLower();
+  const QString label = deviceCombo_->currentText().toLower();
+  const QString key = args + " " + label;
+
+  const double currentRate = comboValue(sampleRateCombo_, sampleRate_.load());
+  const double currentBw = comboValue(bandwidthCombo_, currentRate);
+  const double currentGain = gainSpin_->value();
+
+  std::vector<double> rates;
+  std::vector<double> bandwidths;
+  double minFrequencyMHz = 24.0;
+  double maxFrequencyMHz = 1766.0;
+  double defaultSampleRate = 2.4e6;
+  double minGain = 0.0;
+  double maxGain = 80.0;
+  double defaultGain = 35.0;
+
+  if (key.contains("hackrf")) {
+    minFrequencyMHz = 1.0;
+    maxFrequencyMHz = 6000.0;
+    defaultSampleRate = 10.0e6;
+    rates = {2.0e6, 2.5e6, 4.0e6, 5.0e6, 8.0e6, 10.0e6, 12.5e6, 16.0e6, 20.0e6};
+    minGain = 0.0;
+    maxGain = 76.0;
+    defaultGain = 32.0;
+    gainStepDb_ = 2.0;
+  } else if (key.contains("miri")) {
+    minFrequencyMHz = 0.15;
+    maxFrequencyMHz = 1900.0;
+    defaultSampleRate = 2.4e6;
+    rates = {2.048e6, 2.4e6, 3.2e6, 4.0e6, 6.0e6, 8.0e6, 10.0e6};
+    minGain = 0.0;
+    maxGain = 50.0;
+    defaultGain = 35.0;
+    gainStepDb_ = 1.0;
+  } else if (key.contains("rtl")) {
+    minFrequencyMHz = 24.0;
+    maxFrequencyMHz = 1766.0;
+    defaultSampleRate = 2.4e6;
+    rates = {1.024e6, 1.8e6, 2.048e6, 2.4e6, 2.56e6, 2.88e6, 3.2e6};
+    minGain = 0.0;
+    maxGain = 50.0;
+    defaultGain = 35.0;
+    gainStepDb_ = 1.0;
+  } else {
+    minFrequencyMHz = 24.0;
+    maxFrequencyMHz = 1766.0;
+    defaultSampleRate = 2.4e6;
+    rates = {0.25e6, 0.5e6, 1.0e6, 1.024e6, 1.8e6, 2.0e6, 2.048e6, 2.4e6, 2.5e6, 2.56e6, 2.88e6, 3.2e6, 4.0e6, 5.0e6, 6.0e6, 8.0e6, 10.0e6, 12.5e6, 16.0e6, 20.0e6};
+    minGain = 0.0;
+    maxGain = 80.0;
+    defaultGain = 35.0;
+    gainStepDb_ = 1.0;
+  }
+
+  bandwidths = rates;
+
+  allowedSampleRates_ = rates;
+  allowedBandwidths_ = bandwidths;
+
+  {
+    QSignalBlocker blocker(frequencySpin_);
+    frequencySpin_->setRange(minFrequencyMHz, maxFrequencyMHz);
+    if (frequencySpin_->value() < minFrequencyMHz || frequencySpin_->value() > maxFrequencyMHz) {
+      frequencySpin_->setValue(std::clamp(433.0, minFrequencyMHz, maxFrequencyMHz));
+    }
+  }
+
+  fillCombo(sampleRateCombo_, rates, 1.0e6, "MS/s", 3, currentRate > 0.0 ? currentRate : defaultSampleRate);
+  fillCombo(bandwidthCombo_, bandwidths, 1.0e6, "MHz", 3, currentBw > 0.0 ? currentBw : defaultSampleRate);
+  {
+    QSignalBlocker spinBlock(gainSpin_);
+    QSignalBlocker sliderBlock(gainSlider_);
+    gainSpin_->setRange(minGain, maxGain);
+    gainSpin_->setSingleStep(gainStepDb_);
+    const double value = currentGain >= minGain && currentGain <= maxGain ? currentGain : defaultGain;
+    const double snapped = std::clamp(std::round(value / gainStepDb_) * gainStepDb_, minGain, maxGain);
+    gainSpin_->setValue(snapped);
+    gainSlider_->setRange(static_cast<int>(std::round(minGain)), static_cast<int>(std::round(maxGain)));
+    gainSlider_->setSingleStep(static_cast<int>(std::round(gainStepDb_)));
+    gainSlider_->setPageStep(static_cast<int>(std::round(gainStepDb_ * 5.0)));
+    gainSlider_->setValue(static_cast<int>(std::round(snapped)));
+  }
+}
+
+void MainWindow::snapRfControlsToCapabilities() {
+  setComboByValue(sampleRateCombo_, comboValue(sampleRateCombo_, sampleRate_.load()));
+  setComboByValue(bandwidthCombo_, comboValue(bandwidthCombo_, sampleRate_.load()));
+  gainSpin_->setValue(std::clamp(std::round(gainSpin_->value() / gainStepDb_) * gainStepDb_, gainSpin_->minimum(), gainSpin_->maximum()));
 }
 
 void MainWindow::startSdr() {
@@ -405,12 +592,14 @@ void MainWindow::startSdr() {
     log("Nenhum device selecionado.");
     return;
   }
+  applyDeviceCapabilities();
+  snapRfControlsToCapabilities();
 
   sdr::DeviceConfig cfg;
   cfg.args = deviceCombo_->currentData().toString().toStdString();
   cfg.centerFrequency = frequencySpin_->value() * 1.0e6;
-  cfg.sampleRate = sampleRateSpin_->value() * 1.0e6;
-  cfg.bandwidth = bandwidthSpin_->value() * 1.0e6;
+  cfg.sampleRate = comboValue(sampleRateCombo_, sampleRate_.load());
+  cfg.bandwidth = comboValue(bandwidthCombo_, cfg.sampleRate);
   cfg.gain = gainSpin_->value();
   centerHz_ = cfg.centerFrequency;
   sampleRate_ = cfg.sampleRate;
@@ -435,9 +624,10 @@ void MainWindow::stopSdr() {
 }
 
 void MainWindow::applyLiveConfig() {
+  snapRfControlsToCapabilities();
   const double center = frequencySpin_->value() * 1.0e6;
-  const double rate = sampleRateSpin_->value() * 1.0e6;
-  const double bandwidth = bandwidthSpin_->value() * 1.0e6;
+  const double rate = comboValue(sampleRateCombo_, sampleRate_.load());
+  const double bandwidth = comboValue(bandwidthCombo_, rate);
 
   centerHz_ = center;
   sampleRate_ = rate;
@@ -476,7 +666,7 @@ void MainWindow::syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &det
   std::lock_guard<std::mutex> lock(demodConfigMutex_);
 
   std::vector<dsp::Signal> candidates;
-  const float createPowerCutoff = demodCreatePowerDb_.load();
+  const float createPowerCutoff = squelchLevelDb_.load();
   for (const auto &signal : detectedSignals) {
     if (signal.powerDb < createPowerCutoff) {
       continue;
@@ -517,7 +707,9 @@ void MainWindow::syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &det
     cfg.missedFrames = 0;
     cfg.manualFrequency = false;
     demodConfigs_.push_back(cfg);
-    selectedDemodId_ = cfg.id;
+    if (selectedDemodId_.load() == 0 && demodConfigs_.size() == 1) {
+      selectedDemodId_ = cfg.id;
+    }
   }
 
   demodConfigs_.erase(std::remove_if(demodConfigs_.begin(), demodConfigs_.end(), [&](const NfmDemodConfig &cfg) {
@@ -527,7 +719,7 @@ void MainWindow::syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &det
   if (selectedDemodId_.load() != 0 && std::none_of(demodConfigs_.begin(), demodConfigs_.end(), [&](const NfmDemodConfig &cfg) {
     return cfg.id == selectedDemodId_.load();
   })) {
-    selectedDemodId_ = demodConfigs_.empty() ? 0 : demodConfigs_.back().id;
+    selectedDemodId_ = demodConfigs_.empty() ? 0 : demodConfigs_.front().id;
   }
 }
 
@@ -574,8 +766,8 @@ void MainWindow::loadSettings() {
   QSettings settings("sdr-rf-monitor", "sdr-rf-monitor");
 
   frequencySpin_->setValue(settings.value("rf/frequency_mhz", frequencySpin_->value()).toDouble());
-  sampleRateSpin_->setValue(settings.value("rf/sample_rate_msps", sampleRateSpin_->value()).toDouble());
-  bandwidthSpin_->setValue(settings.value("rf/bandwidth_mhz", bandwidthSpin_->value()).toDouble());
+  setComboByValue(sampleRateCombo_, settings.value("rf/sample_rate_hz", comboValue(sampleRateCombo_, 2.4e6)).toDouble());
+  setComboByValue(bandwidthCombo_, settings.value("rf/bandwidth_hz", comboValue(bandwidthCombo_, 2.4e6)).toDouble());
   gainSpin_->setValue(settings.value("rf/gain_db", gainSpin_->value()).toDouble());
 
   const int fftIndex = fftSizeCombo_->findData(settings.value("dsp/fft_size", fftSizeCombo_->currentData()).toInt());
@@ -586,21 +778,19 @@ void MainWindow::loadSettings() {
   autoTuneCheck_->setChecked(settings.value("dsp/autotune", autoTuneCheck_->isChecked()).toBool());
   detectorThresholdSpin_->setValue(settings.value("dsp/detector_threshold_db", detectorThresholdSpin_->value()).toDouble());
   squelchSpin_->setValue(settings.value("dsp/squelch_dbfs", squelchSpin_->value()).toDouble());
-  demodCreatePowerSpin_->setValue(settings.value("dsp/new_demod_min_dbfs", demodCreatePowerSpin_->value()).toDouble());
   amBandwidthSpin_->setValue(settings.value("dsp/am_bw_khz", amBandwidthSpin_->value()).toDouble());
   nfmBandwidthSpin_->setValue(settings.value("dsp/nfm_bw_khz", nfmBandwidthSpin_->value()).toDouble());
   wfmBandwidthSpin_->setValue(settings.value("dsp/wfm_bw_khz", wfmBandwidthSpin_->value()).toDouble());
   selectedDemodId_ = settings.value("demods/selected_listen_id", 0).toInt();
 
   centerHz_ = frequencySpin_->value() * 1.0e6;
-  sampleRate_ = sampleRateSpin_->value() * 1.0e6;
+  sampleRate_ = comboValue(sampleRateCombo_, 2.4e6);
   tunedHz_ = centerHz_.load();
   fftSize_ = fftSizeCombo_->currentData().toInt();
   mode_ = modeCombo_->currentIndex();
   autoTune_ = autoTuneCheck_->isChecked();
   detectorThresholdDb_ = static_cast<float>(detectorThresholdSpin_->value());
   squelchLevelDb_ = static_cast<float>(squelchSpin_->value());
-  demodCreatePowerDb_ = static_cast<float>(demodCreatePowerSpin_->value());
   amBandwidthHz_ = amBandwidthSpin_->value() * 1000.0;
   nfmBandwidthHz_ = nfmBandwidthSpin_->value() * 1000.0;
   wfmBandwidthHz_ = wfmBandwidthSpin_->value() * 1000.0;
@@ -634,15 +824,14 @@ void MainWindow::saveSettings() {
 
   QSettings settings("sdr-rf-monitor", "sdr-rf-monitor");
   settings.setValue("rf/frequency_mhz", frequencySpin_->value());
-  settings.setValue("rf/sample_rate_msps", sampleRateSpin_->value());
-  settings.setValue("rf/bandwidth_mhz", bandwidthSpin_->value());
+  settings.setValue("rf/sample_rate_hz", comboValue(sampleRateCombo_, sampleRate_.load()));
+  settings.setValue("rf/bandwidth_hz", comboValue(bandwidthCombo_, sampleRate_.load()));
   settings.setValue("rf/gain_db", gainSpin_->value());
   settings.setValue("dsp/fft_size", fftSizeCombo_->currentData().toInt());
   settings.setValue("dsp/mode", modeCombo_->currentIndex());
   settings.setValue("dsp/autotune", autoTuneCheck_->isChecked());
   settings.setValue("dsp/detector_threshold_db", detectorThresholdSpin_->value());
   settings.setValue("dsp/squelch_dbfs", squelchSpin_->value());
-  settings.setValue("dsp/new_demod_min_dbfs", demodCreatePowerSpin_->value());
   settings.setValue("dsp/am_bw_khz", amBandwidthSpin_->value());
   settings.setValue("dsp/nfm_bw_khz", nfmBandwidthSpin_->value());
   settings.setValue("dsp/wfm_bw_khz", wfmBandwidthSpin_->value());
@@ -741,7 +930,20 @@ void MainWindow::dspLoop() {
       continue;
     }
 
-    const auto spectrum = fft.process(iq);
+    auto spectrum = fft.process(iq);
+    if (!spectrum.empty()) {
+      std::vector<float> sortedSpectrum = spectrum;
+      std::nth_element(sortedSpectrum.begin(), sortedSpectrum.begin() + sortedSpectrum.size() / 2, sortedSpectrum.end());
+      const float noiseFloor = sortedSpectrum[sortedSpectrum.size() / 2];
+      const int centerBin = static_cast<int>(spectrum.size() / 2);
+      const double binHz = sampleRate_.load() / static_cast<double>(spectrum.size());
+      const int notchBins = std::clamp(static_cast<int>(std::ceil(8000.0 / std::max(1.0, binHz))), 2, 16);
+      const int start = std::max(0, centerBin - notchBins);
+      const int end = std::min(static_cast<int>(spectrum.size()) - 1, centerBin + notchBins);
+      for (int bin = start; bin <= end; ++bin) {
+        spectrum[bin] = noiseFloor;
+      }
+    }
     const auto detectedSignals = detector.detect(spectrum, centerHz_, sampleRate_, detectorThresholdDb_);
     syncDemodConfigsWithSignals(detectedSignals);
     bool hasSignal = false;

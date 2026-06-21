@@ -26,12 +26,26 @@ struct DeviceConfig {
   double gain = 20.0;
 };
 
+struct DeviceCapabilities {
+  std::vector<double> sampleRates;
+  std::vector<double> bandwidths;
+  double minSampleRate = 0.048e6;
+  double maxSampleRate = 20.0e6;
+  double minBandwidth = 0.048e6;
+  double maxBandwidth = 20.0e6;
+  double minGain = 0.0;
+  double maxGain = 80.0;
+  double gainStep = 1.0;
+  bool valid = false;
+};
+
 class DeviceSource {
 public:
   explicit DeviceSource(common::RingBuffer<std::complex<float>> &iqBuffer);
   ~DeviceSource();
 
   static std::vector<DeviceInfo> enumerate();
+  static DeviceCapabilities probeCapabilities(const std::string &args);
   bool start(const DeviceConfig &config);
   bool updateConfig(const DeviceConfig &config);
   void stop();

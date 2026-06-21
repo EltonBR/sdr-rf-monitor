@@ -6,6 +6,7 @@
 #include <SoapySDR/Errors.hpp>
 #include <SoapySDR/Logger.hpp>
 #include <SoapySDR/Types.hpp>
+#include <algorithm>
 #include <sstream>
 
 namespace sdr {
@@ -54,6 +55,52 @@ std::vector<DeviceInfo> DeviceSource::enumerate() {
     devices.push_back(info);
   }
   return devices;
+}
+
+DeviceCapabilities DeviceSource::probeCapabilities(const std::string &args) {
+  DeviceCapabilities caps;
+  std::unique_ptr<SoapySDR::Device> device;
+  device.reset(SoapySDR::Device::make(parseKwargs(args)));
+  if (!device) {
+    return caps;
+  }
+
+  caps.sampleRates = device->listSampleRates(SOAPY_SDR_RX, 0);
+  caps.bandwidths = device->listBandwidths(SOAPY_SDR_RX, 0);
+
+  const auto sampleRanges = device->getSampleRateRange(SOAPY_SDR_RX, 0);
+  if (!sampleRanges.empty()) {
+    caps.minSampleRate = sampleRanges.front().minimum();
+    caps.maxSampleRate = sampleRanges.front().maximum();
+    for (const auto &range : sampleRanges) {
+      caps.minSampleRate = std::min(caps.minSampleRate, range.minimum());
+      caps.maxSampleRate = std::max(caps.maxSampleRate, range.maximum());
+    }
+  } else if (!caps.sampleRates.empty()) {
+    caps.minSampleRate = *std::min_element(caps.sampleRates.begin(), caps.sampleRates.end());
+    caps.maxSampleRate = *std::max_element(caps.sampleRates.begin(), caps.sampleRates.end());
+  }
+
+  const auto bandwidthRanges = device->getBandwidthRange(SOAPY_SDR_RX, 0);
+  if (!bandwidthRanges.empty()) {
+    caps.minBandwidth = bandwidthRanges.front().minimum();
+    caps.maxBandwidth = bandwidthRanges.front().maximum();
+    for (const auto &range : bandwidthRanges) {
+      caps.minBandwidth = std::min(caps.minBandwidth, range.minimum());
+      caps.maxBandwidth = std::max(caps.maxBandwidth, range.maximum());
+    }
+  } else if (!caps.bandwidths.empty()) {
+    caps.minBandwidth = *std::min_element(caps.bandwidths.begin(), caps.bandwidths.end());
+    caps.maxBandwidth = *std::max_element(caps.bandwidths.begin(), caps.bandwidths.end());
+  }
+
+  const auto gainRange = device->getGainRange(SOAPY_SDR_RX, 0);
+  caps.minGain = gainRange.minimum();
+  caps.maxGain = gainRange.maximum();
+  caps.gainStep = gainRange.step() > 0.0 ? gainRange.step() : 1.0;
+  caps.valid = true;
+  SoapySDR::Device::unmake(device.release());
+  return caps;
 }
 
 bool DeviceSource::start(const DeviceConfig &config) {
