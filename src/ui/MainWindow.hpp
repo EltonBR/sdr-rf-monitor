@@ -11,6 +11,7 @@
 #include "sdr/DeviceSource.hpp"
 
 #include <QMainWindow>
+#include <QString>
 #include <atomic>
 #include <complex>
 #include <mutex>
@@ -28,6 +29,7 @@ class QPushButton;
 class QSlider;
 class QSpinBox;
 class QTableWidget;
+class QTimer;
 
 namespace ui {
 
@@ -53,6 +55,7 @@ private:
   void dspLoop();
   void updateUi();
   void syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &detectedSignals);
+  void tuneManualDemod(double frequencyHz);
   void updateDemodTable();
   void handleDemodTableChanged(int row, int column);
   void loadSettings();
@@ -60,7 +63,7 @@ private:
   void log(const QString &message);
   QString modeText() const;
 
-  struct NfmDemodConfig {
+  struct DemodConfig {
     int id = 0;
     bool enabled = true;
     double frequencyHz = 0.0;
@@ -70,14 +73,15 @@ private:
     bool manualFrequency = false;
   };
 
-  struct NfmDemodStatus {
+  struct DemodStatus {
     int id = 0;
+    QString mode;
     float snrDb = 0.0f;
     float powerDb = -120.0f;
     bool open = false;
   };
 
-  common::RingBuffer<std::complex<float>> iqBuffer_{2 * 1024 * 1024};
+  common::RingBuffer<std::complex<float>> iqBuffer_{8 * 1024 * 1024};
   sdr::DeviceSource source_{iqBuffer_};
   audio::AudioOutput audio_;
   audio::WavRecorder recorder_;
@@ -91,6 +95,9 @@ private:
   QComboBox *fftSizeCombo_ = nullptr;
   QComboBox *modeCombo_ = nullptr;
   QCheckBox *autoTuneCheck_ = nullptr;
+  QCheckBox *signalListUpdatesCheck_ = nullptr;
+  QCheckBox *showFftCheck_ = nullptr;
+  QCheckBox *showWaterfallCheck_ = nullptr;
   QDoubleSpinBox *detectorThresholdSpin_ = nullptr;
   QDoubleSpinBox *squelchSpin_ = nullptr;
   QDoubleSpinBox *amBandwidthSpin_ = nullptr;
@@ -100,6 +107,7 @@ private:
   QSlider *amBandwidthSlider_ = nullptr;
   QSlider *nfmBandwidthSlider_ = nullptr;
   QSlider *wfmBandwidthSlider_ = nullptr;
+  QSpinBox *refreshRateSpin_ = nullptr;
   QPushButton *startButton_ = nullptr;
   QPushButton *stopButton_ = nullptr;
   QPushButton *recordButton_ = nullptr;
@@ -108,6 +116,7 @@ private:
   QTableWidget *demodTable_ = nullptr;
   SpectrumWaterfallWidget *spectrumWidget_ = nullptr;
   QPlainTextEdit *logView_ = nullptr;
+  QTimer *uiTimer_ = nullptr;
 
   std::thread dspThread_;
   std::atomic<bool> dspRunning_{false};
@@ -124,16 +133,18 @@ private:
   std::atomic<bool> autoTune_{true};
   std::atomic<bool> recActive_{false};
   std::atomic<bool> recordingEnabled_{false};
+  std::atomic<bool> spectrumUiEnabled_{true};
+  std::atomic<bool> signalListUiEnabled_{true};
   std::atomic<int> selectedDemodId_{0};
 
   std::mutex uiMutex_;
   std::vector<float> latestSpectrum_;
   std::vector<dsp::Signal> latestSignals_;
-  std::vector<NfmDemodStatus> latestDemodStatuses_;
+  std::vector<DemodStatus> latestDemodStatuses_;
   std::uint64_t latestFrame_ = 0;
   std::uint64_t renderedFrame_ = 0;
   std::mutex demodConfigMutex_;
-  std::vector<NfmDemodConfig> demodConfigs_;
+  std::vector<DemodConfig> demodConfigs_;
   int nextDemodId_ = 1;
   bool updatingDemodTable_ = false;
   std::mutex configMutex_;

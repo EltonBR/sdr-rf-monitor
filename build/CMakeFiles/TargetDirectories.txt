@@ -1,5 +1,0 @@
-/home/elton/workspace/codex/sdr-rf-monitor/build/CMakeFiles/sdr-app.dir
-/home/elton/workspace/codex/sdr-rf-monitor/build/CMakeFiles/edit_cache.dir
-/home/elton/workspace/codex/sdr-rf-monitor/build/CMakeFiles/rebuild_cache.dir
-/home/elton/workspace/codex/sdr-rf-monitor/build/CMakeFiles/sdr-app_autogen_timestamp_deps.dir
-/home/elton/workspace/codex/sdr-rf-monitor/build/CMakeFiles/sdr-app_autogen.dir

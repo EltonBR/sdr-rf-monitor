@@ -5,6 +5,18 @@
 
 namespace dsp {
 
+namespace {
+
+constexpr int kMinStableHits = 3;
+constexpr int kStableMaxMissed = 2;
+constexpr int kTrackDropMissed = 10;
+
+double matchWindowHz(const Signal &a, const Signal &b) {
+  return std::max(12000.0, std::max(a.bandwidthHz, b.bandwidthHz) * 2.0);
+}
+
+} // namespace
+
 std::vector<Signal> SignalDetector::detect(const std::vector<float> &spectrumDb, double centerHz, double sampleRate, float thresholdDb) {
   if (spectrumDb.empty()) {
     return {};
@@ -56,6 +68,77 @@ std::vector<Signal> SignalDetector::detect(const std::vector<float> &spectrumDb,
     return a.snrDb > b.snrDb;
   });
   return signals;
+}
+
+std::vector<Signal> SignalDetector::updateStable(const std::vector<Signal> &rawSignals, double centerHz, double sampleRate) {
+  if (std::abs(centerHz - lastCenterHz_) > 1.0 || std::abs(sampleRate - lastSampleRate_) > 1.0) {
+    tracks_.clear();
+    lockedFrequencyHz_ = 0.0;
+    smoothedFrequencyHz_ = 0.0;
+    lockFrames_ = 0;
+    lastCenterHz_ = centerHz;
+    lastSampleRate_ = sampleRate;
+  }
+
+  for (auto &track : tracks_) {
+    ++track.missed;
+  }
+
+  std::vector<bool> trackUsed(tracks_.size(), false);
+  for (const auto &raw : rawSignals) {
+    int bestTrack = -1;
+    double bestErrorHz = 0.0;
+    for (std::size_t i = 0; i < tracks_.size(); ++i) {
+      if (trackUsed[i]) {
+        continue;
+      }
+      const double errorHz = std::abs(tracks_[i].signal.frequencyHz - raw.frequencyHz);
+      if (errorHz > matchWindowHz(tracks_[i].signal, raw)) {
+        continue;
+      }
+      if (bestTrack < 0 || errorHz < bestErrorHz) {
+        bestTrack = static_cast<int>(i);
+        bestErrorHz = errorHz;
+      }
+    }
+
+    if (bestTrack >= 0) {
+      auto &track = tracks_[bestTrack];
+      constexpr double alpha = 0.25;
+      track.signal.frequencyHz = (1.0 - alpha) * track.signal.frequencyHz + alpha * raw.frequencyHz;
+      track.signal.bandwidthHz = (1.0 - alpha) * track.signal.bandwidthHz + alpha * raw.bandwidthHz;
+      track.signal.snrDb = static_cast<float>((1.0 - alpha) * track.signal.snrDb + alpha * raw.snrDb);
+      track.signal.powerDb = static_cast<float>((1.0 - alpha) * track.signal.powerDb + alpha * raw.powerDb);
+      track.signal.startBin = raw.startBin;
+      track.signal.endBin = raw.endBin;
+      track.hits = std::min(track.hits + 1, 1000);
+      track.missed = 0;
+      trackUsed[bestTrack] = true;
+    } else {
+      SignalTrack track;
+      track.signal = raw;
+      track.hits = 1;
+      track.missed = 0;
+      tracks_.push_back(track);
+      trackUsed.push_back(true);
+    }
+  }
+
+  tracks_.erase(std::remove_if(tracks_.begin(), tracks_.end(), [](const SignalTrack &track) {
+    return track.missed > kTrackDropMissed;
+  }), tracks_.end());
+
+  std::vector<Signal> stable;
+  for (const auto &track : tracks_) {
+    if (track.hits >= kMinStableHits && track.missed <= kStableMaxMissed) {
+      stable.push_back(track.signal);
+    }
+  }
+
+  std::sort(stable.begin(), stable.end(), [](const Signal &a, const Signal &b) {
+    return a.snrDb > b.snrDb;
+  });
+  return stable;
 }
 
 Signal SignalDetector::selectStable(const std::vector<Signal> &signals, bool *hasSignal) {

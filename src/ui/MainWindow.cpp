@@ -18,8 +18,10 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -40,9 +42,10 @@ constexpr int kDemodColEnabled = 0;
 constexpr int kDemodColFrequency = 1;
 constexpr int kDemodColSquelch = 2;
 constexpr int kDemodColVolume = 3;
-constexpr int kDemodColSnr = 4;
-constexpr int kDemodColPower = 5;
-constexpr int kDemodColOpen = 6;
+constexpr int kDemodColMode = 4;
+constexpr int kDemodColSnr = 5;
+constexpr int kDemodColPower = 6;
+constexpr int kDemodColOpen = 7;
 constexpr int kMaxNfmDemods = 8;
 constexpr double kDemodDeadzoneHz = 30000.0;
 constexpr int kDemodRemoveAfterMissedFrames = 50;
@@ -89,8 +92,9 @@ void fillCombo(QComboBox *combo, const std::vector<double> &values, double scale
   setComboByValue(combo, preferred);
 }
 
-struct RuntimeNfmDemod {
+struct RuntimeDemod {
   int id = 0;
+  dsp::DemodAM demodAm;
   dsp::DemodFM demod;
   dsp::Squelch squelch;
   audio::WavRecorder recorder;
@@ -102,6 +106,15 @@ struct RuntimeNfmDemod {
 class SpectrumWaterfallWidget : public QWidget {
 public:
   std::function<void(double)> onFrequencyClicked;
+
+  void setDisplayOptions(bool showFft, bool showWaterfall) {
+    showFft_ = showFft;
+    showWaterfall_ = showWaterfall;
+    if (!showWaterfall_) {
+      waterfallImage_ = QImage();
+    }
+    update();
+  }
 
   void setData(std::vector<float> spectrum, double centerHz, double sampleRate) {
     spectrum_ = std::move(spectrum);
@@ -115,18 +128,26 @@ protected:
   void paintEvent(QPaintEvent *) override {
     QPainter p(this);
     p.fillRect(rect(), QColor(12, 14, 18));
-    const int fftH = height() / 3;
+    if (!showFft_ && !showWaterfall_) {
+      return;
+    }
+
+    const int fftH = showFft_ && showWaterfall_ ? height() / 3 : (showFft_ ? height() : 0);
     const QRect fftRect(0, 0, width(), fftH);
     const QRect wfRect(0, fftH, width(), height() - fftH);
     const QRect plotRect = fftPlotRect(fftRect);
 
-    p.fillRect(fftRect, QColor(18, 22, 28));
-    if (!waterfallImage_.isNull()) {
+    if (showFft_) {
+      p.fillRect(fftRect, QColor(18, 22, 28));
+    }
+    if (showWaterfall_ && !waterfallImage_.isNull()) {
       p.drawImage(wfRect, waterfallImage_);
     }
 
-    drawFftGrid(p, fftRect);
-    if (spectrum_.size() > 1) {
+    if (showFft_) {
+      drawFftGrid(p, fftRect);
+    }
+    if (showFft_ && spectrum_.size() > 1) {
       QPainterPath path;
       for (int x = plotRect.left(); x <= plotRect.right(); ++x) {
         const int relX = x - plotRect.left();
@@ -153,7 +174,9 @@ protected:
     if (!onFrequencyClicked) {
       return;
     }
-    const double ratio = static_cast<double>(event->position().x()) / std::max(1, width());
+    const int plotHeight = showFft_ ? (showWaterfall_ ? height() / 3 : height()) : height();
+    const QRect plotRect = showFft_ ? fftPlotRect(QRect(0, 0, width(), plotHeight)) : rect();
+    const double ratio = std::clamp((event->position().x() - plotRect.left()) / std::max(1.0, static_cast<double>(plotRect.width())), 0.0, 1.0);
     onFrequencyClicked(centerHz_ + (ratio - 0.5) * sampleRate_);
   }
 
@@ -186,7 +209,7 @@ private:
       p.drawText(4, y + 4, QString("%1").arg(db));
     }
 
-    const int tickCount = 5;
+    const int tickCount = width() >= 1100 ? 11 : 9;
     for (int i = 0; i < tickCount; ++i) {
       const double ratio = tickCount == 1 ? 0.0 : static_cast<double>(i) / (tickCount - 1);
       const int x = plotRect.left() + static_cast<int>(ratio * plotRect.width());
@@ -205,7 +228,7 @@ private:
   }
 
   void appendWaterfallLine() {
-    if (spectrum_.empty()) {
+    if (!showWaterfall_ || spectrum_.empty()) {
       return;
     }
 
@@ -232,6 +255,8 @@ private:
   QImage waterfallImage_;
   double centerHz_ = 0.0;
   double sampleRate_ = 1.0;
+  bool showFft_ = true;
+  bool showWaterfall_ = true;
 };
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
@@ -241,9 +266,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
   audio_.start();
   startDsp();
 
-  auto *timer = new QTimer(this);
-  connect(timer, &QTimer::timeout, this, [this] { updateUi(); });
-  timer->start(100);
+  uiTimer_ = new QTimer(this);
+  connect(uiTimer_, &QTimer::timeout, this, [this] { updateUi(); });
+  uiTimer_->start(refreshRateSpin_->value());
 }
 
 MainWindow::~MainWindow() {
@@ -257,7 +282,13 @@ void MainWindow::buildUi() {
   auto *central = new QWidget(this);
   auto *root = new QHBoxLayout(central);
   auto *controls = new QVBoxLayout();
+  auto *tabs = new QTabWidget();
+  auto *operationTab = new QWidget();
+  auto *operationLayout = new QVBoxLayout(operationTab);
+  auto *settingsTab = new QWidget();
+  auto *settingsLayout = new QVBoxLayout(settingsTab);
   auto *form = new QFormLayout();
+  auto *settingsForm = new QFormLayout();
   auto makeSliderControl = [](QDoubleSpinBox *spin, QSlider **sliderOut) {
     auto *container = new QWidget();
     auto *layout = new QHBoxLayout(container);
@@ -365,6 +396,18 @@ void MainWindow::buildUi() {
   wfmBandwidthSpin_->setSingleStep(0.1);
   wfmBandwidthSpin_->setSuffix(" kHz");
 
+  signalListUpdatesCheck_ = new QCheckBox();
+  signalListUpdatesCheck_->setChecked(true);
+  showFftCheck_ = new QCheckBox();
+  showFftCheck_->setChecked(true);
+  showWaterfallCheck_ = new QCheckBox();
+  showWaterfallCheck_->setChecked(true);
+  refreshRateSpin_ = new QSpinBox();
+  refreshRateSpin_->setRange(50, 2000);
+  refreshRateSpin_->setSingleStep(50);
+  refreshRateSpin_->setValue(100);
+  refreshRateSpin_->setSuffix(" ms");
+
   form->addRow("SDR", deviceCombo_);
   form->addRow("Frequencia central", frequencySpin_);
   form->addRow("Sample rate", sampleRateCombo_);
@@ -375,10 +418,17 @@ void MainWindow::buildUi() {
   form->addRow("Auto Tune", autoTuneCheck_);
   form->addRow("Detector", detectorThresholdSpin_);
   form->addRow("Squelch", makeSliderControl(squelchSpin_, &squelchSlider_));
-  form->addRow("BW AM", makeSliderControl(amBandwidthSpin_, &amBandwidthSlider_));
-  form->addRow("BW NFM", makeSliderControl(nfmBandwidthSpin_, &nfmBandwidthSlider_));
-  form->addRow("BW WFM", makeSliderControl(wfmBandwidthSpin_, &wfmBandwidthSlider_));
-  controls->addLayout(form);
+  operationLayout->addLayout(form);
+
+  settingsForm->addRow("BW AM", makeSliderControl(amBandwidthSpin_, &amBandwidthSlider_));
+  settingsForm->addRow("BW NFM", makeSliderControl(nfmBandwidthSpin_, &nfmBandwidthSlider_));
+  settingsForm->addRow("BW WFM", makeSliderControl(wfmBandwidthSpin_, &wfmBandwidthSlider_));
+  settingsForm->addRow("Refresh UI", refreshRateSpin_);
+  settingsForm->addRow("Atualizar sinais", signalListUpdatesCheck_);
+  settingsForm->addRow("Mostrar FFT", showFftCheck_);
+  settingsForm->addRow("Mostrar waterfall", showWaterfallCheck_);
+  settingsLayout->addLayout(settingsForm);
+  settingsLayout->addStretch(1);
 
   startButton_ = new QPushButton("Iniciar SDR");
   recordButton_ = new QPushButton("Iniciar gravacao");
@@ -388,35 +438,36 @@ void MainWindow::buildUi() {
   buttons->addWidget(startButton_);
   buttons->addWidget(recordButton_);
   buttons->addWidget(recLabel_);
-  controls->addLayout(buttons);
+  operationLayout->addLayout(buttons);
 
   signalsList_ = new QListWidget();
-  controls->addWidget(new QLabel("Sinais detectados"));
-  controls->addWidget(signalsList_, 1);
+  operationLayout->addWidget(new QLabel("Sinais detectados"));
+  operationLayout->addWidget(signalsList_, 1);
 
   demodTable_ = new QTableWidget();
-  demodTable_->setColumnCount(7);
-  demodTable_->setHorizontalHeaderLabels({"Listen", "MHz", "Sq dBFS", "Vol", "SNR", "Pwr", "Open"});
+  demodTable_->setColumnCount(8);
+  demodTable_->setHorizontalHeaderLabels({"Listen", "MHz", "Sq dBFS", "Vol", "Mode", "SNR", "Pwr", "Open"});
   demodTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
   demodTable_->horizontalHeader()->setStretchLastSection(true);
   demodTable_->verticalHeader()->setVisible(false);
   demodTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
   demodTable_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed | QAbstractItemView::AnyKeyPressed);
-  controls->addWidget(new QLabel("Demoduladores NFM"));
-  controls->addWidget(demodTable_, 1);
+  operationLayout->addWidget(new QLabel("Demoduladores"));
+  operationLayout->addWidget(demodTable_, 1);
 
   logView_ = new QPlainTextEdit();
   logView_->setReadOnly(true);
-  controls->addWidget(new QLabel("Log"));
-  controls->addWidget(logView_, 1);
+  operationLayout->addWidget(new QLabel("Log"));
+  operationLayout->addWidget(logView_, 1);
+
+  tabs->addTab(operationTab, "Operacao");
+  tabs->addTab(settingsTab, "Configuracoes");
+  controls->addWidget(tabs, 1);
 
   spectrumWidget_ = new SpectrumWaterfallWidget();
   spectrumWidget_->setMinimumSize(760, 520);
   spectrumWidget_->onFrequencyClicked = [this](double hz) {
-    tunedHz_ = hz;
-    autoTune_ = false;
-    autoTuneCheck_->setChecked(false);
-    log(QString("Sintonia manual: %1 MHz").arg(hz / 1.0e6, 0, 'f', 6));
+    tuneManualDemod(hz);
   };
 
   root->addLayout(controls, 0);
@@ -467,13 +518,39 @@ void MainWindow::buildUi() {
     saveSettings();
   });
   connect(fftSizeCombo_, &QComboBox::currentIndexChanged, this, [this] { fftSize_ = fftSizeCombo_->currentData().toInt(); saveSettings(); });
-  connect(modeCombo_, &QComboBox::currentIndexChanged, this, [this] { mode_ = modeCombo_->currentIndex(); saveSettings(); });
+  connect(modeCombo_, &QComboBox::currentIndexChanged, this, [this] {
+    mode_ = modeCombo_->currentIndex();
+    updateDemodTable();
+    saveSettings();
+  });
   connect(autoTuneCheck_, &QCheckBox::toggled, this, [this](bool on) { autoTune_ = on; saveSettings(); });
   connect(detectorThresholdSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { detectorThresholdDb_ = static_cast<float>(v); saveSettings(); });
   connect(squelchSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { squelchLevelDb_ = static_cast<float>(v); saveSettings(); });
   connect(amBandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { amBandwidthHz_ = v * 1000.0; saveSettings(); });
   connect(nfmBandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { nfmBandwidthHz_ = v * 1000.0; saveSettings(); });
   connect(wfmBandwidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) { wfmBandwidthHz_ = v * 1000.0; saveSettings(); });
+  connect(refreshRateSpin_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int intervalMs) {
+    if (uiTimer_) {
+      uiTimer_->setInterval(intervalMs);
+    }
+    saveSettings();
+  });
+  connect(signalListUpdatesCheck_, &QCheckBox::toggled, this, [this](bool enabled) {
+    signalListUiEnabled_ = enabled;
+    if (!enabled) {
+      signalsList_->clear();
+    }
+    saveSettings();
+  });
+  auto updateSpectrumOptions = [this] {
+    const bool showFft = showFftCheck_->isChecked();
+    const bool showWaterfall = showWaterfallCheck_->isChecked();
+    spectrumUiEnabled_ = showFft || showWaterfall;
+    spectrumWidget_->setDisplayOptions(showFft, showWaterfall);
+    saveSettings();
+  };
+  connect(showFftCheck_, &QCheckBox::toggled, this, [updateSpectrumOptions](bool) { updateSpectrumOptions(); });
+  connect(showWaterfallCheck_, &QCheckBox::toggled, this, [updateSpectrumOptions](bool) { updateSpectrumOptions(); });
   connect(demodTable_, &QTableWidget::cellChanged, this, [this](int row, int column) { handleDemodTableChanged(row, column); });
 }
 
@@ -682,7 +759,7 @@ void MainWindow::syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &det
   }
 
   for (const auto &signal : candidates) {
-    auto existing = std::min_element(demodConfigs_.begin(), demodConfigs_.end(), [&](const NfmDemodConfig &a, const NfmDemodConfig &b) {
+    auto existing = std::min_element(demodConfigs_.begin(), demodConfigs_.end(), [&](const DemodConfig &a, const DemodConfig &b) {
       return std::abs(a.frequencyHz - signal.frequencyHz) < std::abs(b.frequencyHz - signal.frequencyHz);
     });
 
@@ -698,7 +775,7 @@ void MainWindow::syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &det
       continue;
     }
 
-    NfmDemodConfig cfg;
+    DemodConfig cfg;
     cfg.id = nextDemodId_++;
     cfg.enabled = true;
     cfg.frequencyHz = signal.frequencyHz;
@@ -712,15 +789,49 @@ void MainWindow::syncDemodConfigsWithSignals(const std::vector<dsp::Signal> &det
     }
   }
 
-  demodConfigs_.erase(std::remove_if(demodConfigs_.begin(), demodConfigs_.end(), [&](const NfmDemodConfig &cfg) {
-    return cfg.missedFrames > kDemodRemoveAfterMissedFrames;
+  demodConfigs_.erase(std::remove_if(demodConfigs_.begin(), demodConfigs_.end(), [&](const DemodConfig &cfg) {
+    return !cfg.manualFrequency && cfg.missedFrames > kDemodRemoveAfterMissedFrames;
   }), demodConfigs_.end());
 
-  if (selectedDemodId_.load() != 0 && std::none_of(demodConfigs_.begin(), demodConfigs_.end(), [&](const NfmDemodConfig &cfg) {
+  if (selectedDemodId_.load() != 0 && std::none_of(demodConfigs_.begin(), demodConfigs_.end(), [&](const DemodConfig &cfg) {
     return cfg.id == selectedDemodId_.load();
   })) {
     selectedDemodId_ = demodConfigs_.empty() ? 0 : demodConfigs_.front().id;
   }
+}
+
+void MainWindow::tuneManualDemod(double frequencyHz) {
+  frequencyHz = std::clamp(frequencyHz, centerHz_.load() - sampleRate_.load() * 0.5, centerHz_.load() + sampleRate_.load() * 0.5);
+  tunedHz_ = frequencyHz;
+  autoTune_ = false;
+  autoTuneCheck_->setChecked(false);
+
+  {
+    std::lock_guard<std::mutex> lock(demodConfigMutex_);
+    auto selected = std::find_if(demodConfigs_.begin(), demodConfigs_.end(), [&](const DemodConfig &cfg) {
+      return cfg.id == selectedDemodId_.load();
+    });
+    if (selected != demodConfigs_.end()) {
+      selected->frequencyHz = frequencyHz;
+      selected->manualFrequency = true;
+      selected->missedFrames = 0;
+    } else {
+      DemodConfig cfg;
+      cfg.id = nextDemodId_++;
+      cfg.enabled = true;
+      cfg.frequencyHz = frequencyHz;
+      cfg.squelchDb = squelchLevelDb_.load();
+      cfg.volume = 1.0f;
+      cfg.missedFrames = 0;
+      cfg.manualFrequency = true;
+      demodConfigs_.push_back(cfg);
+      selectedDemodId_ = cfg.id;
+    }
+  }
+
+  updateDemodTable();
+  saveSettings();
+  log(QString("Sintonia manual: %1 MHz").arg(frequencyHz / 1.0e6, 0, 'f', 6));
 }
 
 void MainWindow::handleDemodTableChanged(int row, int column) {
@@ -736,7 +847,7 @@ void MainWindow::handleDemodTableChanged(int row, int column) {
 
   {
     std::lock_guard<std::mutex> lock(demodConfigMutex_);
-    auto it = std::find_if(demodConfigs_.begin(), demodConfigs_.end(), [&](const NfmDemodConfig &cfg) {
+    auto it = std::find_if(demodConfigs_.begin(), demodConfigs_.end(), [&](const DemodConfig &cfg) {
       return cfg.id == id;
     });
     if (it == demodConfigs_.end()) {
@@ -781,6 +892,13 @@ void MainWindow::loadSettings() {
   amBandwidthSpin_->setValue(settings.value("dsp/am_bw_khz", amBandwidthSpin_->value()).toDouble());
   nfmBandwidthSpin_->setValue(settings.value("dsp/nfm_bw_khz", nfmBandwidthSpin_->value()).toDouble());
   wfmBandwidthSpin_->setValue(settings.value("dsp/wfm_bw_khz", wfmBandwidthSpin_->value()).toDouble());
+  refreshRateSpin_->setValue(settings.value("ui/refresh_ms", refreshRateSpin_->value()).toInt());
+  signalListUpdatesCheck_->setChecked(settings.value("ui/update_signal_list", true).toBool());
+  showFftCheck_->setChecked(settings.value("ui/show_fft", true).toBool());
+  showWaterfallCheck_->setChecked(settings.value("ui/show_waterfall", true).toBool());
+  signalListUiEnabled_ = signalListUpdatesCheck_->isChecked();
+  spectrumUiEnabled_ = showFftCheck_->isChecked() || showWaterfallCheck_->isChecked();
+  spectrumWidget_->setDisplayOptions(showFftCheck_->isChecked(), showWaterfallCheck_->isChecked());
   selectedDemodId_ = settings.value("demods/selected_listen_id", 0).toInt();
 
   centerHz_ = frequencySpin_->value() * 1.0e6;
@@ -801,7 +919,7 @@ void MainWindow::loadSettings() {
   int maxId = 0;
   for (int i = 0; i < count; ++i) {
     settings.setArrayIndex(i);
-    NfmDemodConfig cfg;
+    DemodConfig cfg;
     cfg.id = settings.value("id", i + 1).toInt();
     cfg.enabled = true;
     cfg.frequencyHz = settings.value("frequency_hz", 0.0).toDouble();
@@ -835,9 +953,13 @@ void MainWindow::saveSettings() {
   settings.setValue("dsp/am_bw_khz", amBandwidthSpin_->value());
   settings.setValue("dsp/nfm_bw_khz", nfmBandwidthSpin_->value());
   settings.setValue("dsp/wfm_bw_khz", wfmBandwidthSpin_->value());
+  settings.setValue("ui/refresh_ms", refreshRateSpin_->value());
+  settings.setValue("ui/update_signal_list", signalListUpdatesCheck_->isChecked());
+  settings.setValue("ui/show_fft", showFftCheck_->isChecked());
+  settings.setValue("ui/show_waterfall", showWaterfallCheck_->isChecked());
   settings.setValue("demods/selected_listen_id", selectedDemodId_.load());
 
-  std::vector<NfmDemodConfig> configs;
+  std::vector<DemodConfig> configs;
   {
     std::lock_guard<std::mutex> lock(demodConfigMutex_);
     configs = demodConfigs_;
@@ -856,8 +978,8 @@ void MainWindow::saveSettings() {
 }
 
 void MainWindow::updateDemodTable() {
-  std::vector<NfmDemodConfig> configs;
-  std::vector<NfmDemodStatus> statuses;
+  std::vector<DemodConfig> configs;
+  std::vector<DemodStatus> statuses;
   {
     std::lock_guard<std::mutex> lock(demodConfigMutex_);
     configs = demodConfigs_;
@@ -872,7 +994,7 @@ void MainWindow::updateDemodTable() {
   demodTable_->setRowCount(static_cast<int>(configs.size()));
   for (int row = 0; row < static_cast<int>(configs.size()); ++row) {
     const auto &cfg = configs[row];
-    auto statusIt = std::find_if(statuses.begin(), statuses.end(), [&](const NfmDemodStatus &status) {
+    auto statusIt = std::find_if(statuses.begin(), statuses.end(), [&](const DemodStatus &status) {
       return status.id == cfg.id;
     });
 
@@ -903,6 +1025,7 @@ void MainWindow::updateDemodTable() {
     setItem(kDemodColFrequency, QString::number(cfg.frequencyHz / 1.0e6, 'f', 6), true);
     setItem(kDemodColSquelch, QString::number(cfg.squelchDb, 'f', 1), true);
     setItem(kDemodColVolume, QString::number(cfg.volume, 'f', 2), true);
+    setItem(kDemodColMode, statusIt != statuses.end() ? statusIt->mode : modeCombo_->currentText(), false);
     setItem(kDemodColSnr, statusIt != statuses.end() ? QString::number(statusIt->snrDb, 'f', 1) : "-", false);
     setItem(kDemodColPower, statusIt != statuses.end() ? QString::number(statusIt->powerDb, 'f', 1) : "-", false);
     setItem(kDemodColOpen, statusIt != statuses.end() && statusIt->open ? "OPEN" : "", false);
@@ -913,10 +1036,7 @@ void MainWindow::updateDemodTable() {
 void MainWindow::dspLoop() {
   dsp::FFTProcessor fft(fftSize_);
   dsp::SignalDetector detector;
-  dsp::DemodAM demodAm;
-  dsp::DemodFM demodFm;
-  dsp::Squelch squelch;
-  std::vector<std::unique_ptr<RuntimeNfmDemod>> nfmDemods;
+  std::vector<std::unique_ptr<RuntimeDemod>> demodRuntimes;
   std::vector<std::complex<float>> iq;
   bool audioWasOpen = false;
 
@@ -926,7 +1046,10 @@ void MainWindow::dspLoop() {
       fft.setSize(currentFftSize);
     }
 
-    if (iqBuffer_.waitPop(iq, currentFftSize, 100) < static_cast<std::size_t>(currentFftSize)) {
+    const double currentSampleRate = sampleRate_.load();
+    const auto targetBlockSize = static_cast<std::size_t>(std::clamp(currentSampleRate / 400.0, 4096.0, 32768.0));
+    const std::size_t dspBlockSize = std::max(static_cast<std::size_t>(currentFftSize), targetBlockSize);
+    if (iqBuffer_.waitPop(iq, dspBlockSize, 100) < static_cast<std::size_t>(currentFftSize)) {
       continue;
     }
 
@@ -936,7 +1059,7 @@ void MainWindow::dspLoop() {
       std::nth_element(sortedSpectrum.begin(), sortedSpectrum.begin() + sortedSpectrum.size() / 2, sortedSpectrum.end());
       const float noiseFloor = sortedSpectrum[sortedSpectrum.size() / 2];
       const int centerBin = static_cast<int>(spectrum.size() / 2);
-      const double binHz = sampleRate_.load() / static_cast<double>(spectrum.size());
+      const double binHz = currentSampleRate / static_cast<double>(spectrum.size());
       const int notchBins = std::clamp(static_cast<int>(std::ceil(8000.0 / std::max(1.0, binHz))), 2, 16);
       const int start = std::max(0, centerBin - notchBins);
       const int end = std::min(static_cast<int>(spectrum.size()) - 1, centerBin + notchBins);
@@ -944,178 +1067,163 @@ void MainWindow::dspLoop() {
         spectrum[bin] = noiseFloor;
       }
     }
-    const auto detectedSignals = detector.detect(spectrum, centerHz_, sampleRate_, detectorThresholdDb_);
-    syncDemodConfigsWithSignals(detectedSignals);
+    const auto rawSignals = detector.detect(spectrum, centerHz_, currentSampleRate, detectorThresholdDb_);
+    const auto stableSignals = detector.updateStable(rawSignals, centerHz_.load(), currentSampleRate);
+    syncDemodConfigsWithSignals(stableSignals);
     bool hasSignal = false;
-    const auto selected = detector.selectStable(detectedSignals, &hasSignal);
+    const auto selected = detector.selectStable(stableSignals, &hasSignal);
     if (autoTune_ && hasSignal) {
       tunedHz_ = selected.frequencyHz;
     }
 
-    const double offsetHz = tunedHz_.load() - centerHz_.load();
     const int mode = mode_.load();
-    std::vector<float> audio;
-    QString recMode = "NFM";
     bool open = false;
-    bool handledAudioOutput = false;
     bool recordingActive = false;
-    std::vector<NfmDemodStatus> demodStatuses;
+    std::vector<DemodStatus> demodStatuses;
 
-    const bool useMultiNfm = mode == 1 || (mode == 3 && !(hasSignal && selected.bandwidthHz > 120000.0));
-    if (useMultiNfm) {
-      std::vector<NfmDemodConfig> configs;
-      {
-        std::lock_guard<std::mutex> lock(demodConfigMutex_);
-        configs = demodConfigs_;
+    std::vector<DemodConfig> configs;
+    {
+      std::lock_guard<std::mutex> lock(demodConfigMutex_);
+      configs = demodConfigs_;
+    }
+
+    for (auto &runtime : demodRuntimes) {
+      if (std::none_of(configs.begin(), configs.end(), [&](const DemodConfig &cfg) {
+        return cfg.id == runtime->id;
+      })) {
+        runtime->recorder.stop();
       }
+    }
+    demodRuntimes.erase(std::remove_if(demodRuntimes.begin(), demodRuntimes.end(), [&](const std::unique_ptr<RuntimeDemod> &runtime) {
+      return std::none_of(configs.begin(), configs.end(), [&](const DemodConfig &cfg) {
+        return cfg.id == runtime->id;
+      });
+    }), demodRuntimes.end());
 
-      for (auto &runtime : nfmDemods) {
-        if (std::none_of(configs.begin(), configs.end(), [&](const NfmDemodConfig &cfg) {
-          return cfg.id == runtime->id;
-        })) {
-          runtime->recorder.stop();
+    auto modeForSignal = [&](const dsp::Signal *signal) {
+      if (mode == 0) {
+        return QString("AM");
+      }
+      if (mode == 2) {
+        return QString("WFM");
+      }
+      if (mode == 3 && signal && signal->bandwidthHz > 120000.0) {
+        return QString("WFM");
+      }
+      return QString("NFM");
+    };
+
+    auto bandwidthForMode = [&](const QString &demodMode) {
+      if (demodMode == "AM") {
+        return amBandwidthHz_.load();
+      }
+      if (demodMode == "WFM") {
+        return wfmBandwidthHz_.load();
+      }
+      return nfmBandwidthHz_.load();
+    };
+
+    std::vector<float> monitorAudio;
+    bool anyRecording = false;
+    const int selectedDemodId = selectedDemodId_.load();
+    const bool recordEnabled = recordingEnabled_.load();
+
+    for (const auto &cfg : configs) {
+      auto runtimeIt = std::find_if(demodRuntimes.begin(), demodRuntimes.end(), [&](const std::unique_ptr<RuntimeDemod> &runtime) {
+        return runtime->id == cfg.id;
+      });
+      if (runtimeIt == demodRuntimes.end()) {
+        auto runtime = std::make_unique<RuntimeDemod>();
+        runtime->id = cfg.id;
+        demodRuntimes.push_back(std::move(runtime));
+        runtimeIt = std::prev(demodRuntimes.end());
+      }
+      RuntimeDemod &runtime = **runtimeIt;
+
+      auto signalIt = std::min_element(stableSignals.begin(), stableSignals.end(), [&](const dsp::Signal &a, const dsp::Signal &b) {
+        return std::abs(a.frequencyHz - cfg.frequencyHz) < std::abs(b.frequencyHz - cfg.frequencyHz);
+      });
+      const dsp::Signal *channelSignal = signalIt != stableSignals.end() ? &*signalIt : nullptr;
+      const double matchWindow = std::max(24000.0, bandwidthForMode(modeForSignal(channelSignal)) * 1.5);
+      const bool hasChannelSignal = channelSignal && std::abs(channelSignal->frequencyHz - cfg.frequencyHz) < matchWindow;
+      const float channelPower = hasChannelSignal ? channelSignal->powerDb : -120.0f;
+      const float channelSnr = hasChannelSignal ? channelSignal->snrDb : 0.0f;
+      const QString channelMode = modeForSignal(hasChannelSignal ? channelSignal : nullptr);
+
+      runtime.squelch.configure(cfg.squelchDb, 2, 8, 80);
+      const bool channelOpen = runtime.squelch.update(channelPower, 0.0f);
+
+      const bool needsChannelAudio = channelOpen && (cfg.id == selectedDemodId || recordEnabled);
+      std::vector<float> channelAudio;
+      if (needsChannelAudio) {
+        const double channelBandwidth = bandwidthForMode(channelMode);
+        const double channelOffsetHz = cfg.frequencyHz - centerHz_.load();
+        if (channelMode == "AM") {
+          channelAudio = runtime.demodAm.demodulate(iq, currentSampleRate, channelOffsetHz, channelBandwidth);
+        } else {
+          channelAudio = runtime.demod.demodulate(iq, currentSampleRate, channelOffsetHz, channelMode == "WFM", channelBandwidth);
         }
       }
-      nfmDemods.erase(std::remove_if(nfmDemods.begin(), nfmDemods.end(), [&](const std::unique_ptr<RuntimeNfmDemod> &runtime) {
-        return std::none_of(configs.begin(), configs.end(), [&](const NfmDemodConfig &cfg) {
-          return cfg.id == runtime->id;
-        });
-      }), nfmDemods.end());
 
-      std::vector<float> monitorAudio;
-      bool anyNfmRecording = false;
-      const int selectedDemodId = selectedDemodId_.load();
-      const bool recordEnabled = recordingEnabled_.load();
-
-      for (const auto &cfg : configs) {
-        auto runtimeIt = std::find_if(nfmDemods.begin(), nfmDemods.end(), [&](const std::unique_ptr<RuntimeNfmDemod> &runtime) {
-          return runtime->id == cfg.id;
-        });
-        if (runtimeIt == nfmDemods.end()) {
-          auto runtime = std::make_unique<RuntimeNfmDemod>();
-          runtime->id = cfg.id;
-          nfmDemods.push_back(std::move(runtime));
-          runtimeIt = std::prev(nfmDemods.end());
+      if (needsChannelAudio && !channelAudio.empty()) {
+        if (cfg.id == selectedDemodId) {
+          monitorAudio = channelAudio;
+          for (float &sample : monitorAudio) {
+            sample = std::clamp(sample * cfg.volume, -1.0f, 1.0f);
+          }
         }
-        RuntimeNfmDemod &runtime = **runtimeIt;
 
-        auto signalIt = std::min_element(detectedSignals.begin(), detectedSignals.end(), [&](const dsp::Signal &a, const dsp::Signal &b) {
-          return std::abs(a.frequencyHz - cfg.frequencyHz) < std::abs(b.frequencyHz - cfg.frequencyHz);
-        });
-        const bool hasChannelSignal = signalIt != detectedSignals.end() && std::abs(signalIt->frequencyHz - cfg.frequencyHz) < 24000.0;
-        const float channelPower = hasChannelSignal ? signalIt->powerDb : -120.0f;
-        const float channelSnr = hasChannelSignal ? signalIt->snrDb : 0.0f;
-
-        runtime.squelch.configure(cfg.squelchDb, 2, 8, 80);
-        const bool channelOpen = runtime.squelch.update(channelPower, 0.0f);
-
-        const auto channelAudio = runtime.demod.demodulate(iq, sampleRate_, cfg.frequencyHz - centerHz_.load(), false, nfmBandwidthHz_.load());
-        if (channelOpen && !channelAudio.empty()) {
-          if (cfg.id == selectedDemodId) {
-            monitorAudio = channelAudio;
-            for (float &sample : monitorAudio) {
-              sample = std::clamp(sample * cfg.volume, -1.0f, 1.0f);
+        if (recordEnabled) {
+          if (!runtime.recorder.recording()) {
+            audio::RecordingMetadata md;
+            md.frequencyHz = cfg.frequencyHz;
+            md.mode = channelMode.toStdString();
+            md.sampleRate = 24000.0;
+            {
+              std::lock_guard<std::mutex> lock(configMutex_);
+              md.device = currentDeviceLabel_;
             }
+            md.averageSnrDb = channelSnr;
+            runtime.recorder.start(md);
           }
-
-          if (recordEnabled) {
-            if (!runtime.recorder.recording()) {
-              audio::RecordingMetadata md;
-              md.frequencyHz = cfg.frequencyHz;
-              md.mode = "NFM";
-              md.sampleRate = 24000.0;
-              {
-                std::lock_guard<std::mutex> lock(configMutex_);
-                md.device = currentDeviceLabel_;
-              }
-              md.averageSnrDb = channelSnr;
-              runtime.recorder.start(md);
-            }
-            runtime.recorder.write(channelAudio, channelSnr);
-            anyNfmRecording = true;
-          } else if (runtime.recorder.recording()) {
-            runtime.recorder.stop();
-          }
+          runtime.recorder.write(channelAudio, channelSnr);
+          anyRecording = true;
         } else if (runtime.recorder.recording()) {
           runtime.recorder.stop();
         }
-
-        runtime.wasOpen = channelOpen;
-        open = open || (channelOpen && cfg.id == selectedDemodId);
-        NfmDemodStatus status;
-        status.id = cfg.id;
-        status.snrDb = channelSnr;
-        status.powerDb = channelPower;
-        status.open = channelOpen;
-        demodStatuses.push_back(status);
+      } else if (runtime.recorder.recording()) {
+        runtime.recorder.stop();
       }
 
-      if (open && !monitorAudio.empty()) {
-        audio_.push(monitorAudio);
-      } else if (audioWasOpen) {
-        audio_.clear();
-      }
-      recActive_ = anyNfmRecording;
-      recordingActive = anyNfmRecording;
-      handledAudioOutput = true;
-      recMode = "NFM_MULTI";
-    } else if (mode == 0) {
-      recMode = "AM";
-      audio = demodAm.demodulate(iq, sampleRate_, offsetHz, amBandwidthHz_.load());
-      squelch.configure(squelchLevelDb_, 2, 8, 80);
-      const float power = hasSignal ? selected.powerDb : -120.0f;
-      open = squelch.update(power, 0.0f);
-    } else if (mode == 2 || (mode == 3 && hasSignal && selected.bandwidthHz > 120000.0)) {
-      recMode = "WFM";
-      audio = demodFm.demodulate(iq, sampleRate_, offsetHz, true, wfmBandwidthHz_.load());
-      squelch.configure(squelchLevelDb_, 2, 8, 80);
-      const float power = hasSignal ? selected.powerDb : -120.0f;
-      open = squelch.update(power, 0.0f);
-    } else {
-      recMode = "NFM";
-      audio = demodFm.demodulate(iq, sampleRate_, offsetHz, false, nfmBandwidthHz_.load());
-      squelch.configure(squelchLevelDb_, 2, 8, 80);
-      const float power = hasSignal ? selected.powerDb : -120.0f;
-      open = squelch.update(power, 0.0f);
+      runtime.wasOpen = channelOpen;
+      open = open || (channelOpen && cfg.id == selectedDemodId);
+      DemodStatus status;
+      status.id = cfg.id;
+      status.mode = channelMode;
+      status.snrDb = channelSnr;
+      status.powerDb = channelPower;
+      status.open = channelOpen;
+      demodStatuses.push_back(status);
     }
 
-    if (!handledAudioOutput) {
-      for (auto &runtime : nfmDemods) {
-        runtime->recorder.stop();
-      }
-
-      if (open && !audio.empty()) {
-        audio_.push(audio);
-        if (!recorder_.recording()) {
-          audio::RecordingMetadata md;
-          md.frequencyHz = tunedHz_;
-          md.mode = recMode.toStdString();
-          md.sampleRate = 24000.0;
-          {
-            std::lock_guard<std::mutex> lock(configMutex_);
-            md.device = currentDeviceLabel_;
-          }
-          md.averageSnrDb = hasSignal ? selected.snrDb : 0.0f;
-          recorder_.start(md);
-        }
-        recorder_.write(audio, hasSignal ? selected.snrDb : 0.0f);
-      } else {
-        if (audioWasOpen) {
-          audio_.clear();
-        }
-        if (recorder_.recording()) {
-          recorder_.stop();
-        }
-      }
-      recordingActive = recorder_.recording();
+    if (open && !monitorAudio.empty()) {
+      audio_.push(monitorAudio);
+    } else if (audioWasOpen) {
+      audio_.clear();
     }
+    recorder_.stop();
+    recordingActive = anyRecording;
     audioWasOpen = open;
     recActive_ = recordingActive;
 
     {
       std::lock_guard<std::mutex> lock(uiMutex_);
-      latestSpectrum_ = spectrum;
-      latestSignals_ = detectedSignals;
+      if (spectrumUiEnabled_.load()) {
+        latestSpectrum_ = spectrum;
+      }
+      if (signalListUiEnabled_.load()) {
+        latestSignals_ = stableSignals;
+      }
       latestDemodStatuses_ = demodStatuses;
       ++latestFrame_;
     }
@@ -1125,6 +1233,8 @@ void MainWindow::dspLoop() {
 void MainWindow::updateUi() {
   std::vector<float> spectrum;
   std::vector<dsp::Signal> detectedSignals;
+  const bool updateSpectrum = spectrumUiEnabled_.load();
+  const bool updateSignals = signalListUiEnabled_.load();
   std::uint64_t frame = 0;
   {
     std::lock_guard<std::mutex> lock(uiMutex_);
@@ -1133,19 +1243,27 @@ void MainWindow::updateUi() {
       recLabel_->setStyleSheet(recActive_ ? "QLabel { color: #d01818; font-weight: 900; }" : "QLabel { color: #666; font-weight: 700; }");
       return;
     }
-    spectrum = latestSpectrum_;
-    detectedSignals = latestSignals_;
+    if (updateSpectrum) {
+      spectrum = latestSpectrum_;
+    }
+    if (updateSignals) {
+      detectedSignals = latestSignals_;
+    }
   }
   renderedFrame_ = frame;
 
-  spectrumWidget_->setData(std::move(spectrum), centerHz_, sampleRate_);
-  signalsList_->clear();
-  for (const auto &signal : detectedSignals) {
-    signalsList_->addItem(QString("%1 MHz | BW %2 kHz | SNR %3 dB | PWR %4 dBFS")
-      .arg(signal.frequencyHz / 1.0e6, 0, 'f', 6)
-      .arg(signal.bandwidthHz / 1.0e3, 0, 'f', 1)
-      .arg(signal.snrDb, 0, 'f', 1)
-      .arg(signal.powerDb, 0, 'f', 1));
+  if (updateSpectrum) {
+    spectrumWidget_->setData(std::move(spectrum), centerHz_, sampleRate_);
+  }
+  if (updateSignals) {
+    signalsList_->clear();
+    for (const auto &signal : detectedSignals) {
+      signalsList_->addItem(QString("%1 MHz | BW %2 kHz | SNR %3 dB | PWR %4 dBFS")
+        .arg(signal.frequencyHz / 1.0e6, 0, 'f', 6)
+        .arg(signal.bandwidthHz / 1.0e3, 0, 'f', 1)
+        .arg(signal.snrDb, 0, 'f', 1)
+        .arg(signal.powerDb, 0, 'f', 1));
+    }
   }
   updateDemodTable();
   recLabel_->setStyleSheet(recActive_ ? "QLabel { color: #d01818; font-weight: 900; }" : "QLabel { color: #666; font-weight: 700; }");

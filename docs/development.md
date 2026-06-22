@@ -1,0 +1,144 @@
+# Desenvolvimento
+
+## Stack
+
+- C++17.
+- CMake 3.22+.
+- Ninja.
+- Qt6 Widgets.
+- SoapySDR.
+- FFTW3 float.
+- PortAudio.
+- WAV simples implementado no projeto.
+
+## Build
+
+Script padrao:
+
+```bash
+./scripts/build.sh
+```
+
+Conteudo esperado:
+
+```bash
+#!/bin/bash
+set -e
+
+mkdir -p build
+cd build
+
+cmake .. -G Ninja
+ninja
+```
+
+## Run
+
+```bash
+./scripts/run.sh
+```
+
+O script executa:
+
+```bash
+./build/sdr-app
+```
+
+## Dependencias
+
+Instalar com:
+
+```bash
+sudo ./scripts/install-deps.sh
+```
+
+O script deve:
+
+- usar `set -e`;
+- exigir root/sudo;
+- detectar Ubuntu ou Debian;
+- executar `apt update`;
+- instalar dependencias de build, Qt, SoapySDR, FFTW3, PortAudio/ALSA, USB, HackRF, RTL-SDR, GDB, Valgrind, Clang e Clangd;
+- exibir `SoapySDRUtil --info`;
+- exibir `SoapySDRUtil --find`;
+- listar devices detectados apos instalacao.
+
+## CMake
+
+Target principal: `sdr-app`.
+
+Pacotes:
+
+- `Qt6::Widgets`.
+- `SoapySDR` via pkg-config.
+- `fftw3f` via pkg-config.
+- `portaudio-2.0` via pkg-config.
+
+## Convencoes
+
+- Manter C++17.
+- Preferir alteracoes pequenas e testaveis.
+- Evitar bloquear a thread Qt.
+- Nao introduzir dependencias grandes sem necessidade.
+- Usar `std::atomic` para parametros simples lidos no DSP.
+- Usar mutex para estruturas compostas compartilhadas.
+- Evitar processamento pesado dentro do callback PortAudio.
+- Evitar escrita em disco direta na thread DSP.
+
+## Pontos Sensíveis
+
+### MiriSDR
+
+Nao fazer probe automatico pesado ao selecionar device. Use presets locais.
+
+### DC Spike
+
+O centro do espectro pode ter spike falso. O estado atual usa notch espectral apenas na FFT/deteccao. Nao aplicar DC block agressivo no IQ sem teste real.
+
+### Filtro NFM
+
+O filtro atual e simples. Melhor isolamento entre canais exigiria arquitetura de canal mais robusta:
+
+- mixer por canal;
+- filtro FIR ou IIR mais seletivo;
+- decimacao por canal;
+- demodulacao em sample rate reduzido.
+
+Implementar isso com cuidado, porque uma tentativa simples de FIR piorou o audio.
+
+### Sample Rates Altos
+
+Em 8 MS/s, o gargalo pode estar em:
+
+- USB/driver;
+- SoapySDR;
+- CPU;
+- wakeups excessivos do DSP;
+- demodulacao de canais desnecessarios.
+
+Ja foram aplicadas mitigacoes:
+
+- ring buffer IQ maior;
+- bloco DSP maior que FFT em sample rates altos;
+- demodulacao NFM so quando canal precisa tocar/gravar.
+
+## Verificacao Antes De Entregar
+
+Sempre rode:
+
+```bash
+./scripts/build.sh
+```
+
+Quando mexer em SDR, testar tambem:
+
+```bash
+SoapySDRUtil --find
+SoapySDRUtil --probe
+```
+
+Quando mexer em UI, abrir:
+
+```bash
+./scripts/run.sh
+```

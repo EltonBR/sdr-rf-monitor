@@ -1,0 +1,46 @@
+# Build directories
+/build/
+/build-*/
+/cmake-build-*/
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+compile_commands.json
+install_manifest.txt
+
+# C/C++ build artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.d
+*.gcda
+*.gcno
+*.gcov
+
+# Debugging and profiling artifacts
+core
+core.*
+*.prof
+*.profraw
+*.profdata
+
+# Editor and OS files
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+.DS_Store
+
+# Runtime recordings
+/recordings/

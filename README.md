@@ -1,20 +1,56 @@
 # SDR RF Monitor
 
-Desktop SDR monitor for Linux using C++17, Qt6, SoapySDR, FFTW3 and PortAudio.
+Aplicativo desktop SDR para Linux, em C++17, com Qt6, SoapySDR, FFTW3 e PortAudio.
 
-## Dependencies on Ubuntu/Debian
+O objetivo atual do projeto e monitorar SDRs via SoapySDR, mostrar FFT/waterfall, detectar sinais dentro do bandwidth recebido, demodular AM/NFM/WFM, aplicar squelch, tocar audio em tempo real e gravar WAV automaticamente por canal quando o squelch abre.
 
-Run the project installer:
+## Status
+
+Funcionalidades implementadas:
+
+- Janela Qt6 com controles de device, frequencia central, sample rate, bandwidth, ganho, FFT size, modo, autosintonia, threshold, squelch e bandwidth dos demoduladores.
+- Listagem de devices via SoapySDR.
+- Presets rigidos para RTL-SDR, HackRF One, MiriSDR/SDRplay e modo custom.
+- Captura IQ em thread separada para ring buffer thread-safe.
+- DSP em thread separada para FFT, detector, autosintonia, demodulacao, squelch, audio e gravacao.
+- UI nao bloqueante com timer de atualizacao.
+- FFT em dBFS com eixo de frequencia e potencia.
+- Waterfall clicavel para sintonia manual.
+- Detector por mediana de noise floor, picos acima de threshold e agrupamento de bins.
+- Multiplos demoduladores NFM para sinais detectados, com deadzone entre canais.
+- Listen manual para escolher um canal NFM para ouvir.
+- Gravacao independente do listen, com um WAV/JSON por demodulador aberto.
+- Persistencia de configuracoes via `QSettings`.
+- Locale numerico forcado para ponto decimal.
+
+Limitacoes conhecidas:
+
+- O filtro de canal ainda e simples, baseado em IIR de primeira ordem. Sinais fortes fora do canal podem vazar em cenarios apertados.
+- Em sample rates altos, especialmente MiriSDR em 8 MS/s ou mais, a qualidade depende muito de USB, driver e CPU. Se aparecer `samples lost`, reduza sample rate/bandwidth.
+- A FFT usa o primeiro trecho do bloco DSP atual; ela e adequada para visualizacao, nao para analise metrologica.
+
+## Hardware Alvo
+
+- RTL-SDR
+- HackRF One
+- MiriSDR / Mirics / SDRplay compativel via SoapySDR
+- Outros SDRs compativeis com SoapySDR podem funcionar pelo preset custom
+
+## Dependencias Ubuntu/Debian
+
+Use o instalador do projeto:
 
 ```bash
 sudo ./scripts/install-deps.sh
 ```
 
-Equivalent minimal command:
+Comando minimo equivalente mencionado no requisito original:
 
 ```bash
 sudo apt install build-essential cmake pkg-config libsoapysdr-dev soapysdr-tools libfftw3-dev libasound2-dev qt6-base-dev
 ```
+
+O script completo instala tambem Ninja, Qt tools, PortAudio, libusb, HackRF, RTL-SDR, GDB, Valgrind, Clang e Clangd.
 
 ## Build
 
@@ -22,10 +58,10 @@ sudo apt install build-essential cmake pkg-config libsoapysdr-dev soapysdr-tools
 ./scripts/build.sh
 ```
 
-Manual build:
+Build manual:
 
 ```bash
-mkdir -p build && cd build && cmake .. && make -j$(nproc)
+mkdir -p build && cd build && cmake .. -G Ninja && ninja
 ```
 
 ## Run
@@ -34,11 +70,60 @@ mkdir -p build && cd build && cmake .. && make -j$(nproc)
 ./scripts/run.sh
 ```
 
-## SDR tests
+O executavel gerado e:
+
+```bash
+./build/sdr-app
+```
+
+## Testes SDR
+
+Antes de abrir o aplicativo, valide se o SoapySDR enxerga o hardware:
 
 ```bash
 SoapySDRUtil --find
 SoapySDRUtil --probe
 ```
 
-The app lists SoapySDR devices, captures IQ, displays FFT and waterfall, detects peaks, demodulates AM/NFM/WFM, applies squelch and records 48 kHz mono WAV files in `recordings/`.
+Para ver informacoes do ambiente SoapySDR:
+
+```bash
+SoapySDRUtil --info
+```
+
+## Operacao Recomendada
+
+1. Abra o app com `./scripts/run.sh`.
+2. Selecione o SDR.
+3. Ajuste frequencia central, sample rate, bandwidth e ganho.
+4. Clique em `Iniciar SDR`.
+5. Use `NFM`, `AM`, `WFM` ou `Auto`.
+6. Ajuste `Threshold` para controlar deteccao de picos.
+7. Ajuste `Squelch` para controlar abertura de audio/gravacao.
+8. Em NFM, use a tabela de demoduladores para escolher qual canal ouvir.
+9. Use `Iniciar gravacao` para habilitar gravacao automatica quando o squelch abrir.
+
+As gravacoes sao salvas em `recordings/` como WAV mono, com JSON de metadata ao lado.
+
+## Presets RF
+
+Sample rates usados pela UI:
+
+- RTL-SDR: `1.024`, `1.8`, `2.048`, `2.4`, `2.56`, `2.88`, `3.2` MS/s.
+- HackRF One: `2.0`, `2.5`, `4.0`, `5.0`, `8.0`, `10.0`, `12.5`, `16.0`, `20.0` MS/s.
+- MiriSDR: `2.048`, `2.4`, `3.2`, `4.0`, `6.0`, `8.0`, `10.0` MS/s.
+- Custom: lista combinada de presets comuns entre `0.25` e `20.0` MS/s.
+
+O controle de bandwidth usa a mesma lista de presets do sample rate para evitar valores arbitrarios que muitos drivers rejeitam.
+
+## Documentacao Interna
+
+Para manutencao e continuacao por outra IA ou desenvolvedor:
+
+- [AGENTS.md](AGENTS.md): indice operacional e regras para agentes.
+- [docs/architecture.md](docs/architecture.md): arquitetura de threads, buffers e fluxo de dados.
+- [docs/dsp.md](docs/dsp.md): FFT, detector, autosintonia, demodulacao e squelch.
+- [docs/ui-and-settings.md](docs/ui-and-settings.md): UI, controles, presets e persistencia.
+- [docs/audio-recording.md](docs/audio-recording.md): saida de audio e gravacao WAV/JSON.
+- [docs/development.md](docs/development.md): build, scripts, dependencias e pontos de manutencao.
+- [docs/operations.md](docs/operations.md): notas praticas de operacao e diagnostico de SDR.
