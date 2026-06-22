@@ -8,9 +8,9 @@ O SDR RF Monitor e um aplicativo desktop Qt6 em C++17. A arquitetura separa capt
 2. A thread SDR chama `readStream()` e recebe amostras `SOAPY_SDR_CF32`.
 3. As amostras IQ entram em `common::RingBuffer<std::complex<float>>`.
 4. A thread DSP consome blocos IQ do ring buffer.
-5. O DSP calcula FFT, waterfall, deteccao, autosintonia, demodulacao, squelch e gravacao.
+5. O DSP calcula FFT, deteccao, selecao de autosintonia, demodulacao, squelch e gravacao.
 6. Dados leves de UI sao copiados para `latestSpectrum_`, `latestSignals_` e `latestDemodStatuses_`.
-7. A thread Qt principal atualiza a tela por timer.
+7. A thread Qt principal atualiza a tela por timer e gera as linhas do waterfall a partir do espectro recebido.
 
 ## Threads
 
@@ -46,8 +46,8 @@ Responsavel por:
 - Calcular FFT.
 - Aplicar notch espectral no centro apenas para visualizacao/deteccao.
 - Detectar sinais.
-- Sincronizar demoduladores NFM com sinais detectados.
-- Atualizar autosintonia.
+- Sincronizar configuracoes de demoduladores com sinais detectados.
+- Atualizar o estado interno de autosintonia (`tunedHz_`); atualmente esse valor nao move um demodulador nem retune o SDR.
 - Demodular AM/NFM/WFM.
 - Aplicar squelch.
 - Enviar audio para PortAudio.
@@ -69,7 +69,7 @@ Cada `audio::WavRecorder` tem uma worker thread propria enquanto esta gravando. 
 
 - `iqBuffer_`: ring buffer thread-safe entre SDR e DSP, capacidade atual `8 * 1024 * 1024` amostras complexas.
 - `uiMutex_`: protege dados lidos pela UI e escritos pelo DSP.
-- `demodConfigMutex_`: protege configuracoes dos demoduladores NFM.
+- `demodConfigMutex_`: protege configuracoes dos demoduladores multicanal.
 - `configMutex_`: protege informacoes auxiliares como label do device atual.
 - `AudioOutput` tem fila propria protegida por mutex.
 - `WavRecorder` tem fila propria protegida por mutex e condition variable.
@@ -98,5 +98,5 @@ Parametros editaveis em tempo real ficam em atomics para leitura barata no DSP:
 - `DeviceSource::updateConfig()` deve aplicar frequencia, sample rate, bandwidth e ganho em tempo real.
 - Depois de mudar configuracao RF, o ring buffer e limpo para evitar audio/FFT misturados.
 - O detector e a UI trabalham com frequencias absolutas em Hz.
-- A tabela NFM edita frequencia em MHz, mas o estado interno usa Hz.
+- A tabela de demoduladores edita frequencia em MHz, mas o estado interno usa Hz.
 - A gravacao por demodulador deve continuar mesmo se o canal nao estiver selecionado para ouvir.

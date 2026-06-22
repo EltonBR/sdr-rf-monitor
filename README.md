@@ -8,17 +8,17 @@ O objetivo atual do projeto e monitorar SDRs via SoapySDR, mostrar FFT/waterfall
 
 Funcionalidades implementadas:
 
-- Janela Qt6 com controles de device, frequencia central, sample rate, bandwidth, ganho, FFT size, modo, autosintonia, threshold, squelch e bandwidth dos demoduladores.
+- Janela Qt6 com controles de device, frequencia central, sample rate, bandwidth, ganho, FFT size, modo, Auto Tune, threshold, squelch e bandwidth dos demoduladores.
 - Listagem de devices via SoapySDR.
-- Presets rigidos para RTL-SDR, HackRF One, MiriSDR/SDRplay e modo custom.
+- Presets rigidos para RTL-SDR, HackRF One, devices identificados como MiriSDR/Mirics e modo custom.
 - Captura IQ em thread separada para ring buffer thread-safe.
 - DSP em thread separada para FFT, detector, autosintonia, demodulacao, squelch, audio e gravacao.
 - UI nao bloqueante com timer de atualizacao.
 - FFT em dBFS com eixo de frequencia e potencia.
 - Waterfall clicavel para sintonia manual.
 - Detector por mediana de noise floor, picos acima de threshold e agrupamento de bins.
-- Multiplos demoduladores NFM para sinais detectados, com deadzone entre canais.
-- Listen manual para escolher um canal NFM para ouvir.
+- Ate oito demoduladores AM/NFM/WFM para sinais detectados, com deadzone entre canais; em `Auto`, o modo e escolhido pela largura estimada do sinal.
+- Listen manual para escolher um canal para ouvir, independentemente do modo de demodulacao.
 - Gravacao independente do listen, com um WAV/JSON por demodulador aberto.
 - Persistencia de configuracoes via `QSettings`.
 - Locale numerico forcado para ponto decimal.
@@ -28,12 +28,13 @@ Limitacoes conhecidas:
 - O filtro de canal ainda e simples, baseado em IIR de primeira ordem. Sinais fortes fora do canal podem vazar em cenarios apertados.
 - Em sample rates altos, especialmente MiriSDR em 8 MS/s ou mais, a qualidade depende muito de USB, driver e CPU. Se aparecer `samples lost`, reduza sample rate/bandwidth.
 - A FFT usa o primeiro trecho do bloco DSP atual; ela e adequada para visualizacao, nao para analise metrologica.
+- O controle `Auto Tune` calcula e suaviza uma frequencia em `tunedHz_`, mas o fluxo multi-demod atual ainda nao aplica esse valor a um demodulador nem retune a frequencia central do SDR.
 
 ## Hardware Alvo
 
 - RTL-SDR
 - HackRF One
-- MiriSDR / Mirics / SDRplay compativel via SoapySDR
+- MiriSDR / Mirics; SDRplay e outros devices compativeis via SoapySDR podem funcionar pelo preset custom quando nao forem identificados como `miri`
 - Outros SDRs compativeis com SoapySDR podem funcionar pelo preset custom
 
 ## Dependencias Ubuntu/Debian
@@ -100,7 +101,7 @@ SoapySDRUtil --info
 5. Use `NFM`, `AM`, `WFM` ou `Auto`.
 6. Ajuste `Threshold` para controlar deteccao de picos.
 7. Ajuste `Squelch` para controlar abertura de audio/gravacao.
-8. Em NFM, use a tabela de demoduladores para escolher qual canal ouvir.
+8. Use a tabela de demoduladores para escolher qual canal ouvir.
 9. Use `Iniciar gravacao` para habilitar gravacao automatica quando o squelch abrir.
 
 As gravacoes sao salvas em `recordings/` como WAV mono, com JSON de metadata ao lado.

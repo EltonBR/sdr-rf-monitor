@@ -42,7 +42,7 @@ Recomendacoes:
 
 Sintomas e causas provaveis:
 
-- Audio robotico ou baixo: autosintonia fora do centro, bandwidth NFM estreito demais, ganho inadequado.
+- Audio robotico ou baixo: frequencia do demodulador fora do centro do canal, bandwidth NFM estreito demais ou ganho inadequado.
 - Audio com tec tec: perda de amostras, CPU alta, fila de audio subindo/descendo.
 - Interferencia de canal proximo: filtro NFM simples demais ou bandwidth do demodulador largo demais.
 - Squelch abrindo falso: threshold/squelch baixo ou DC spike no centro.
@@ -76,5 +76,5 @@ Para MiriSDR em banda larga:
 - Ative `Iniciar gravacao`.
 - A gravacao so cria arquivo quando o squelch abre.
 - Arquivos muito curtos sao removidos automaticamente.
-- Cada demodulador NFM pode gerar seu proprio WAV.
+- Cada demodulador AM/NFM/WFM pode gerar seu proprio WAV.
 - O canal em listen nao interfere na gravacao.

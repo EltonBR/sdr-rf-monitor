@@ -19,7 +19,7 @@ O audio em tempo real e controlado pelo squelch:
 
 - squelch fechado: nao envia audio novo;
 - ao fechar depois de aberto, limpa fila para evitar sobra;
-- apenas o demodulador NFM com `Listen` marcado toca.
+- apenas o demodulador AM/NFM/WFM com `Listen` marcado toca.
 
 ## Gravacao WAV
 
@@ -36,7 +36,7 @@ Caracteristicas:
 
 ## Gravacao Por Canal
 
-No modo multi-NFM, cada demodulador ativo pode ter seu proprio `WavRecorder`.
+No modo multi-demod, cada canal pode ter seu proprio `WavRecorder`, independentemente de estar em AM, NFM ou WFM.
 
 Regras:
 
@@ -76,7 +76,7 @@ Ao fechar um WAV valido, o app grava JSON ao lado:
 }
 ```
 
-Atencao: o SNR no nome do arquivo usa o valor conhecido no inicio; o JSON recebe a media calculada durante a gravacao.
+Atencao: o SNR no nome do arquivo usa o valor conhecido no inicio; o JSON recebe a media aritmetica dos valores de SNR enviados por bloco durante a gravacao.
 
 ## Historico De Problemas De Gravacao
 

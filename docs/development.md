@@ -120,7 +120,7 @@ Ja foram aplicadas mitigacoes:
 
 - ring buffer IQ maior;
 - bloco DSP maior que FFT em sample rates altos;
-- demodulacao NFM so quando canal precisa tocar/gravar.
+- demodulacao AM/NFM/WFM so quando o canal esta com squelch aberto e precisa tocar ou gravar.
 
 ## Verificacao Antes De Entregar
 

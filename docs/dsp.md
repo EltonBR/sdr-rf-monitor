@@ -86,9 +86,9 @@ O tracking mantem uma lista de trilhas por frequencia:
 - trilhas com mais de `10` frames sem casamento sao removidas;
 - mudanca de frequencia central ou sample rate limpa as trilhas.
 
-A lista de sinais na UI, a autosintonia e a criacao/estado dos demoduladores NFM usam os sinais estaveis, nao as deteccoes brutas.
+A lista de sinais na UI, a selecao de autosintonia e a criacao/estado dos demoduladores usam os sinais estaveis, nao as deteccoes brutas.
 
-A criacao de demoduladores NFM ainda e mais restritiva:
+A criacao de demoduladores ainda e mais restritiva:
 
 - sinal precisa estar acima do squelch global;
 - sinal precisa atender o threshold de deteccao;
@@ -114,7 +114,7 @@ Comportamento:
 - Limita passo por frame a `800 Hz`.
 - Mantem lock por `20` frames.
 
-O valor final alimenta `tunedHz_`.
+O valor final alimenta `tunedHz_`. No fluxo multi-demod atual, esse estado nao e usado para mover o canal em listen nem para retunar a frequencia central do SDR; portanto, o controle `Auto Tune` ainda nao tem efeito pratico sobre a demodulacao. A sintonia efetiva dos canais vem de `DemodConfig::frequencyHz`, atualizada pelo detector ou manualmente pela tabela/clique no espectro.
 
 ## Demodulacao NFM/WFM
 
@@ -154,12 +154,12 @@ Etapas:
 
 Arquivo: `src/dsp/Squelch.cpp`.
 
-O squelch usa potencia/SNR do canal detectado, nao apenas energia de audio.
+O squelch usa a potencia de pico em dBFS do sinal estavel associado ao canal. O argumento de energia de audio existe em `Squelch::update()`, mas nao participa da decisao atual; o SNR e usado para criacao/status dos canais e metadata de gravacao.
 
 No modo multi-demod:
 
 - cada demodulador tem seu proprio `dsp::Squelch`;
-- o threshold inicial do canal vem do squelch global;
+- o threshold inicial do canal vem do squelch global no momento em que o canal e criado;
 - a tabela permite editar squelch por demodulador;
 - canal fechado nao deve gerar audio nem gravacao;
 - canal aberto pode gravar mesmo sem estar selecionado para listen.

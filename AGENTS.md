@@ -21,7 +21,7 @@ Leia estes documentos antes de alterar codigo:
 - Todos os numeros decimais na UI devem usar ponto, nao virgula.
 - O squelch e a referencia principal para abrir audio e gravacao.
 - Gravacao deve ser independente do canal em listen.
-- Listen NFM deve ser manual; novos demoduladores nao devem roubar automaticamente a selecao, exceto quando nao existe nenhum selecionado.
+- Listen deve ser manual em todos os modos; novos demoduladores nao devem roubar automaticamente a selecao, exceto quando nao existe nenhum selecionado.
 - Evite reintroduzir filtro FIR pesado no caminho NFM sem teste real. Ja piorou a recepcao em tentativa anterior.
 - Evite DC block direto no IQ sem cuidado. Uma tentativa agressiva inutilizou a deteccao. O estado atual usa notch espectral apenas na FFT/deteccao.
 - Em sample rates altos, reduza carga primeiro: blocos DSP maiores, menos demodulacao desnecessaria, buffers maiores.
