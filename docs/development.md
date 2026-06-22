@@ -52,6 +52,16 @@ Instalar com:
 sudo ./scripts/install-deps.sh
 ```
 
+Para uma maquina que apenas executara um binario ja compilado:
+
+```bash
+sudo ./scripts/install-runtime-deps.sh
+```
+
+Esse instalador omite toolchain e headers, mas inclui Qt6 e seus plugins de
+plataforma, SoapySDR, FFTW3, PortAudio, ferramentas de diagnostico e modulos
+para RTL-SDR, HackRF e MiriSDR.
+
 O script deve:
 
 - usar `set -e`;
@@ -73,6 +83,9 @@ Pacotes:
 - `SoapySDR` via pkg-config.
 - `fftw3f` via pkg-config.
 - `portaudio-2.0` via pkg-config.
+
+O build atual e dinamico. Consulte [static-build.md](static-build.md) para a
+verificacao das bibliotecas estaticas e alternativas de distribuicao.
 
 ## Convencoes
 

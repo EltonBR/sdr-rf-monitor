@@ -53,6 +53,13 @@ sudo apt install build-essential cmake pkg-config libsoapysdr-dev soapysdr-tools
 
 O script completo instala tambem Ninja, Qt tools, PortAudio, libusb, HackRF, RTL-SDR, GDB, Valgrind, Clang e Clangd.
 
+Para instalar apenas as bibliotecas de runtime e os modulos SoapySDR dos
+hardwares suportados, sem compiladores ou headers:
+
+```bash
+sudo ./scripts/install-runtime-deps.sh
+```
+
 ## Build
 
 ```bash
@@ -128,3 +135,4 @@ Para manutencao e continuacao por outra IA ou desenvolvedor:
 - [docs/audio-recording.md](docs/audio-recording.md): saida de audio e gravacao WAV/JSON.
 - [docs/development.md](docs/development.md): build, scripts, dependencias e pontos de manutencao.
 - [docs/operations.md](docs/operations.md): notas praticas de operacao e diagnostico de SDR.
+- [docs/static-build.md](docs/static-build.md): viabilidade e limitacoes de build estatico.
