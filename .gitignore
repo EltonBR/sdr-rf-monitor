@@ -28,8 +28,8 @@ install_manifest.txt
 *.gcov
 
 # Debugging and profiling artifacts
-core
-core.*
+/core
+/core.*
 *.prof
 *.profraw
 *.profdata

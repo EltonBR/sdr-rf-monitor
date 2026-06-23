@@ -75,7 +75,17 @@ O script deve:
 
 ## CMake
 
-Target principal: `sdr-app`.
+Targets:
+
+- `sdr-monitor-core`: biblioteca sem Qt com SDR, DSP, audio, gravacao e orquestracao.
+- `sdr-app`: executavel Qt Widgets que liga `sdr-monitor-core`.
+
+Para compilar apenas o core, sem procurar Qt:
+
+```bash
+cmake -S . -B build-core -G Ninja -DSDR_BUILD_GUI=OFF
+cmake --build build-core
+```
 
 Pacotes:
 
@@ -97,6 +107,7 @@ verificacao das bibliotecas estaticas e alternativas de distribuicao.
 - Usar mutex para estruturas compostas compartilhadas.
 - Evitar processamento pesado dentro do callback PortAudio.
 - Evitar escrita em disco direta na thread DSP.
+- Manter regras operacionais em `core::MonitorEngine`; a `MainWindow` deve conter apenas apresentacao, eventos de widgets e persistencia Qt.
 
 ## Pontos Sensíveis
 

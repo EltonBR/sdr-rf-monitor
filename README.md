@@ -13,6 +13,7 @@ Funcionalidades implementadas:
 - Presets rigidos para RTL-SDR, HackRF One, devices identificados como MiriSDR/Mirics e modo custom.
 - Captura IQ em thread separada para ring buffer thread-safe.
 - DSP em thread separada para FFT, detector, autosintonia, demodulacao, squelch, audio e gravacao.
+- Core operacional independente de Qt no target `sdr-monitor-core`, reutilizavel por uma futura CLI.
 - UI nao bloqueante com timer de atualizacao.
 - FFT em dBFS com eixo de frequencia e potencia.
 - Waterfall clicavel para sintonia manual.
@@ -28,7 +29,7 @@ Limitacoes conhecidas:
 - O filtro de canal ainda e simples, baseado em IIR de primeira ordem. Sinais fortes fora do canal podem vazar em cenarios apertados.
 - Em sample rates altos, especialmente MiriSDR em 8 MS/s ou mais, a qualidade depende muito de USB, driver e CPU. Se aparecer `samples lost`, reduza sample rate/bandwidth.
 - A FFT usa o primeiro trecho do bloco DSP atual; ela e adequada para visualizacao, nao para analise metrologica.
-- O controle `Auto Tune` calcula e suaviza uma frequencia em `tunedHz_`, mas o fluxo multi-demod atual ainda nao aplica esse valor a um demodulador nem retune a frequencia central do SDR.
+- O controle `Auto Tune` calcula e suaviza uma frequencia interna, mas o fluxo multi-demod atual ainda nao aplica esse valor a um demodulador nem retune a frequencia central do SDR.
 
 ## Hardware Alvo
 

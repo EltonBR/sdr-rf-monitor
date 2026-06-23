@@ -1,6 +1,8 @@
 # UI E Configuracoes
 
-A UI principal vive em `src/ui/MainWindow.cpp`.
+A UI principal vive em `src/ui/MainWindow.cpp`. Ela nao executa regras de DSP nem possui threads de captura, demodulacao ou gravacao. Essas responsabilidades pertencem a `core::MonitorEngine`.
+
+Eventos dos widgets atualizam o core por metodos publicos. O timer da UI consulta `MonitorSnapshot` e os status dos demoduladores para renderizar a tela. Esse contrato permite adicionar uma CLI como outro adaptador sobre o mesmo core.
 
 ## Controles Principais
 

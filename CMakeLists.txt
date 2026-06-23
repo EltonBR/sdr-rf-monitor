@@ -5,17 +5,15 @@ project(sdr-rf-monitor LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(PkgConfig REQUIRED)
 
 pkg_check_modules(SOAPYSDR REQUIRED SoapySDR)
 pkg_check_modules(FFTW3 REQUIRED fftw3f)
 pkg_check_modules(PORTAUDIO REQUIRED portaudio-2.0)
 
-add_executable(sdr-app
-  src/main.cpp
+add_library(sdr-monitor-core
+  src/core/MonitorEngine.cpp
   src/sdr/DeviceSource.cpp
   src/dsp/FFTProcessor.cpp
   src/dsp/SignalDetector.cpp
@@ -24,31 +22,57 @@ add_executable(sdr-app
   src/dsp/Squelch.cpp
   src/audio/AudioOutput.cpp
   src/audio/WavRecorder.cpp
-  src/ui/MainWindow.cpp
 )
 
-target_include_directories(sdr-app PRIVATE
+target_include_directories(sdr-monitor-core PUBLIC
   src
+)
+
+target_include_directories(sdr-monitor-core PUBLIC
   ${SOAPYSDR_INCLUDE_DIRS}
+)
+
+target_include_directories(sdr-monitor-core PRIVATE
   ${FFTW3_INCLUDE_DIRS}
   ${PORTAUDIO_INCLUDE_DIRS}
 )
 
-target_link_directories(sdr-app PRIVATE
+target_link_directories(sdr-monitor-core PRIVATE
   ${SOAPYSDR_LIBRARY_DIRS}
   ${FFTW3_LIBRARY_DIRS}
   ${PORTAUDIO_LIBRARY_DIRS}
 )
 
-target_link_libraries(sdr-app PRIVATE
-  Qt6::Widgets
+target_link_libraries(sdr-monitor-core PUBLIC
   ${SOAPYSDR_LIBRARIES}
   ${FFTW3_LIBRARIES}
   ${PORTAUDIO_LIBRARIES}
 )
 
-target_compile_options(sdr-app PRIVATE
+target_compile_options(sdr-monitor-core PRIVATE
   ${SOAPYSDR_CFLAGS_OTHER}
   ${FFTW3_CFLAGS_OTHER}
   ${PORTAUDIO_CFLAGS_OTHER}
 )
+
+option(SDR_BUILD_GUI "Build the Qt Widgets application" ON)
+
+if(SDR_BUILD_GUI)
+  find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
+  add_executable(sdr-app
+    src/main.cpp
+    src/ui/MainWindow.cpp
+  )
+
+  set_target_properties(sdr-app PROPERTIES AUTOMOC ON)
+
+  target_include_directories(sdr-app PRIVATE
+    src
+  )
+
+  target_link_libraries(sdr-app PRIVATE
+    sdr-monitor-core
+    Qt6::Widgets
+  )
+endif()

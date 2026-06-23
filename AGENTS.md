@@ -29,7 +29,8 @@ Leia estes documentos antes de alterar codigo:
 ## Mapa Rapido Do Codigo
 
 - `src/main.cpp`: inicializacao Qt, locale numerico C e janela principal.
-- `src/ui/MainWindow.hpp/.cpp`: UI, controle do SDR, thread DSP, tabela de demoduladores, settings e widget FFT/waterfall.
+- `src/core/MonitorEngine.hpp/.cpp`: API sem Qt, controle do SDR, thread DSP, demoduladores, audio, gravacao e snapshots.
+- `src/ui/MainWindow.hpp/.cpp`: UI Qt, tabela de demoduladores, settings e widget FFT/waterfall.
 - `src/sdr/DeviceSource.hpp/.cpp`: enumeracao SoapySDR, abertura/configuracao do device e thread de captura IQ.
 - `src/common/RingBuffer.hpp`: buffer circular thread-safe usado entre captura SDR e DSP.
 - `src/dsp/FFTProcessor.*`: FFTW3, janela Hann e saida em dBFS.

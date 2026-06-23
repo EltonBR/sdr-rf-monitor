@@ -26,7 +26,7 @@ Formula pratica:
 
 ## Notch Espectral No Centro
 
-No `dspLoop()`, depois da FFT, o codigo calcula o noise floor por mediana e substitui alguns bins centrais pelo noise floor.
+No loop DSP interno do `MonitorEngine`, depois da FFT, o codigo calcula o noise floor por mediana e substitui alguns bins centrais pelo noise floor.
 
 Objetivo:
 
@@ -190,6 +190,14 @@ Constantes:
 - maximo de demoduladores: `8`;
 - deadzone entre demoduladores: `30000 Hz`;
 - remocao apos `50` frames sem sinal.
+
+Execucao:
+
+- cada canal tem um `RuntimeDemod` persistente com estado proprio de AM, FM, squelch e gravador;
+- cada `RuntimeDemod` mantem uma worker thread para demodulacao;
+- a thread DSP envia jobs em paralelo para os canais com squelch aberto que precisam tocar ou gravar;
+- o bloco IQ do frame e compartilhado por `shared_ptr`, evitando copiar o mesmo IQ para cada canal;
+- a thread DSP coleta os audios demodulados e continua dona do monitoramento, gravacao e status da UI.
 
 O listen e manual. Um novo demodulador nao deve roubar a selecao se ja existe um selecionado.
 
