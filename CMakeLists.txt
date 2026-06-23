@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.22)
 
 project(sdr-rf-monitor LANGUAGES CXX)
 
+include(CTest)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -17,6 +19,7 @@ add_library(sdr-monitor-core
   src/sdr/DeviceSource.cpp
   src/dsp/FFTProcessor.cpp
   src/dsp/SignalDetector.cpp
+  src/dsp/ChannelFilter.cpp
   src/dsp/DemodAM.cpp
   src/dsp/DemodFM.cpp
   src/dsp/Squelch.cpp
@@ -75,4 +78,12 @@ if(SDR_BUILD_GUI)
     sdr-monitor-core
     Qt6::Widgets
   )
+endif()
+
+if(BUILD_TESTING)
+  add_executable(dsp-channel-isolation-test
+    tests/dsp_channel_isolation.cpp
+  )
+  target_link_libraries(dsp-channel-isolation-test PRIVATE sdr-monitor-core)
+  add_test(NAME dsp-channel-isolation COMMAND dsp-channel-isolation-test)
 endif()

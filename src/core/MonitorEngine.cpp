@@ -21,7 +21,7 @@ namespace core {
 namespace {
 
 constexpr int kMaxDemods = 8;
-constexpr double kDemodDeadzoneHz = 30000.0;
+constexpr double kDemodDeadzoneHz = 10000.0;
 constexpr int kDemodRemoveAfterMissedFrames = 50;
 
 struct RuntimeDemod {

@@ -19,6 +19,7 @@ Funcionalidades implementadas:
 - Waterfall clicavel para sintonia manual.
 - Detector por mediana de noise floor, picos acima de threshold e agrupamento de bins.
 - Ate oito demoduladores AM/NFM/WFM para sinais detectados, com deadzone entre canais; em `Auto`, o modo e escolhido pela largura estimada do sinal.
+- Canalizacao independente por demodulador com mixer, decimacao em estagios e FIR seletivo para separar canais NFM adjacentes.
 - Listen manual para escolher um canal para ouvir, independentemente do modo de demodulacao.
 - Gravacao independente do listen, com um WAV/JSON por demodulador aberto.
 - Persistencia de configuracoes via `QSettings`.
@@ -26,7 +27,7 @@ Funcionalidades implementadas:
 
 Limitacoes conhecidas:
 
-- O filtro de canal ainda e simples, baseado em IIR de primeira ordem. Sinais fortes fora do canal podem vazar em cenarios apertados.
+- O isolamento de canais adjacentes tem teste DSP sintetico, mas ainda depende de validacao com hardware real, front-end do SDR e transmissores proximos.
 - Em sample rates altos, especialmente MiriSDR em 8 MS/s ou mais, a qualidade depende muito de USB, driver e CPU. Se aparecer `samples lost`, reduza sample rate/bandwidth.
 - A FFT usa o primeiro trecho do bloco DSP atual; ela e adequada para visualizacao, nao para analise metrologica.
 - O controle `Auto Tune` calcula e suaviza uma frequencia interna, mas o fluxo multi-demod atual ainda nao aplica esse valor a um demodulador nem retune a frequencia central do SDR.
@@ -70,7 +71,7 @@ sudo ./scripts/install-runtime-deps.sh
 Build manual:
 
 ```bash
-mkdir -p build && cd build && cmake .. -G Ninja && ninja
+mkdir -p build && cd build && cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja
 ```
 
 ## Run

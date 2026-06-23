@@ -22,7 +22,7 @@ Leia estes documentos antes de alterar codigo:
 - O squelch e a referencia principal para abrir audio e gravacao.
 - Gravacao deve ser independente do canal em listen.
 - Listen deve ser manual em todos os modos; novos demoduladores nao devem roubar automaticamente a selecao, exceto quando nao existe nenhum selecionado.
-- Evite reintroduzir filtro FIR pesado no caminho NFM sem teste real. Ja piorou a recepcao em tentativa anterior.
+- Preserve a canalizacao NFM em estagios de `ChannelFilter`; nao mova o FIR final para a taxa completa do SDR e sempre rode o teste de canais adjacentes.
 - Evite DC block direto no IQ sem cuidado. Uma tentativa agressiva inutilizou a deteccao. O estado atual usa notch espectral apenas na FFT/deteccao.
 - Em sample rates altos, reduza carga primeiro: blocos DSP maiores, menos demodulacao desnecessaria, buffers maiores.
 
@@ -35,8 +35,9 @@ Leia estes documentos antes de alterar codigo:
 - `src/common/RingBuffer.hpp`: buffer circular thread-safe usado entre captura SDR e DSP.
 - `src/dsp/FFTProcessor.*`: FFTW3, janela Hann e saida em dBFS.
 - `src/dsp/SignalDetector.*`: noise floor por mediana, deteccao de sinais e autosintonia suavizada.
-- `src/dsp/DemodFM.*`: NFM/WFM por shift, filtro simples, limitador, discriminador e decimacao para 24 kHz.
-- `src/dsp/DemodAM.*`: AM por magnitude, remocao DC e decimacao.
+- `src/dsp/ChannelFilter.*`: mixer, decimacao FIR em estagios e filtro seletivo por canal.
+- `src/dsp/DemodFM.*`: NFM/WFM sobre canal IQ filtrado, limitador, discriminador e resampling para 24 kHz.
+- `src/dsp/DemodAM.*`: AM sobre canal IQ filtrado, magnitude, remocao DC e resampling.
 - `src/dsp/Squelch.*`: abertura/fechamento por threshold e hang time em frames.
 - `src/audio/AudioOutput.*`: PortAudio stereo, recebe mono e duplica L/R.
 - `src/audio/WavRecorder.*`: gravador WAV mono 16-bit com worker thread e JSON de metadata.

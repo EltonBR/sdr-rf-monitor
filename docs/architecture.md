@@ -77,6 +77,7 @@ Cada `RuntimeDemod` mantem uma worker thread persistente enquanto o canal existe
 - A thread DSP continua sendo a dona da deteccao, squelch, status, audio de monitoramento e gravacao.
 - Quando um canal esta com squelch aberto e precisa de audio, a thread DSP envia um job para o worker do demodulador.
 - O job carrega um `shared_ptr` para o bloco IQ atual, evitando copias completas por canal.
+- Cada worker mistura seu canal para baseband, reduz a taxa em estagios e aplica FIR seletivo antes da demodulacao.
 - A thread DSP dispara todos os jobs do frame e depois coleta os resultados, permitindo que canais AM/NFM/WFM rodem em paralelo em varios nucleos.
 - Se o canal nao precisa tocar nem gravar, ele nao recebe job de demodulacao naquele frame.
 

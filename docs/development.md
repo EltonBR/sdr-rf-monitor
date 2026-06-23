@@ -28,7 +28,7 @@ set -e
 mkdir -p build
 cd build
 
-cmake .. -G Ninja
+cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release
 ninja
 ```
 
@@ -83,7 +83,7 @@ Targets:
 Para compilar apenas o core, sem procurar Qt:
 
 ```bash
-cmake -S . -B build-core -G Ninja -DSDR_BUILD_GUI=OFF
+cmake -S . -B build-core -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDR_BUILD_GUI=OFF
 cmake --build build-core
 ```
 
@@ -121,14 +121,13 @@ O centro do espectro pode ter spike falso. O estado atual usa notch espectral ap
 
 ### Filtro NFM
 
-O filtro atual e simples. Melhor isolamento entre canais exigiria arquitetura de canal mais robusta:
+O isolamento usa `ChannelFilter`: mixer, decimacao FIR em estagios e FIR final na taxa reduzida. Nao mova o FIR final para a taxa completa do SDR sem medir CPU e qualidade.
 
-- mixer por canal;
-- filtro FIR ou IIR mais seletivo;
-- decimacao por canal;
-- demodulacao em sample rate reduzido.
+Ao alterar taps, cutoff, taxas intermediarias ou discriminador, execute:
 
-Implementar isso com cuidado, porque uma tentativa simples de FIR piorou o audio.
+```bash
+ctest --test-dir build --output-on-failure
+```
 
 ### Sample Rates Altos
 

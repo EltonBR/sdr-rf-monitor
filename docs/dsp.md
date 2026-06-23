@@ -116,19 +116,34 @@ Comportamento:
 
 O valor final alimenta `tunedHz_`. No fluxo multi-demod atual, esse estado nao e usado para mover o canal em listen nem para retunar a frequencia central do SDR; portanto, o controle `Auto Tune` ainda nao tem efeito pratico sobre a demodulacao. A sintonia efetiva dos canais vem de `DemodConfig::frequencyHz`, atualizada pelo detector ou manualmente pela tabela/clique no espectro.
 
+## Filtro E Canalizacao Por Demodulador
+
+Arquivo: `src/dsp/ChannelFilter.cpp`.
+
+Cada demodulador possui um `ChannelFilter` com estado persistente:
+
+1. mistura o canal desejado para baseband com oscilador complexo;
+2. reduz a taxa por estagios de fator 2 com FIR Blackman;
+3. para NFM/AM, mantem taxa intermediaria de pelo menos `96 kHz`;
+4. para WFM, mantem taxa intermediaria de pelo menos `480 kHz`;
+5. aplica FIR final de `129` taps com cutoff em metade do bandwidth configurado.
+
+O FIR seletivo roda depois da reducao de taxa, evitando aplicar um filtro grande diretamente em 2-10 MS/s. A simetria dos taps reduz o numero de multiplicacoes.
+
+Para NFM de `12.5 kHz`, um canal separado por `25 kHz` fica na banda de rejeicao do filtro final. Cada demodulador recebe seu proprio IQ filtrado antes do discriminador FM.
+
 ## Demodulacao NFM/WFM
 
 Arquivo: `src/dsp/DemodFM.cpp`.
 
 O mesmo demodulador atende NFM e WFM:
 
-1. Shift para baseband por oscilador complexo.
-2. Filtro low-pass simples de primeira ordem no canal.
-3. Limitador por normalizacao de magnitude.
-4. Discriminador FM por `atan2(limited * conj(prev))`.
-5. Low-pass de audio.
-6. Deemphasis simples.
-7. Decimacao/resampling simples para `24000 Hz`.
+1. Recebe IQ baseband filtrado pelo `ChannelFilter`.
+2. Limitador por normalizacao de magnitude.
+3. Discriminador FM por `atan2(limited * conj(prev))`.
+4. Low-pass de audio.
+5. Deemphasis simples.
+6. Resampling para `24000 Hz`.
 
 Parametros:
 
@@ -136,15 +151,13 @@ Parametros:
 - WFM default: canal `180000 Hz`, desvio `75000 Hz`.
 - Bandwidth AM/NFM/WFM e ajustavel na UI em kHz.
 
-Observacao: este filtro de canal e leve. Para isolamento melhor entre sinais proximos, o futuro caminho correto e um filtro FIR/polifase bem implementado ou mixer + decimacao por canal, mas uma tentativa simples anterior piorou o audio e foi revertida.
-
 ## Demodulacao AM
 
 Arquivo: `src/dsp/DemodAM.cpp`.
 
 Etapas:
 
-1. Shift para baseband.
+1. Recebe IQ baseband filtrado pelo `ChannelFilter`.
 2. Magnitude do IQ.
 3. Remocao DC com constante de tempo independente do sample rate do SDR.
 4. Low-pass simples.
@@ -188,7 +201,7 @@ Criacao de demodulador:
 Constantes:
 
 - maximo de demoduladores: `8`;
-- deadzone entre demoduladores: `30000 Hz`;
+- deadzone entre demoduladores: `10000 Hz`;
 - remocao apos `50` frames sem sinal.
 
 Execucao:
@@ -207,3 +220,21 @@ Sintonia manual:
 - se ja existe um demodulador selecionado, ele e movido para a frequencia clicada;
 - se nao existe selecionado, um demodulador manual e criado e selecionado;
 - demoduladores manuais nao sao removidos automaticamente por falta de deteccao.
+
+## Teste De Canais Adjacentes
+
+Arquivo: `tests/dsp_channel_isolation.cpp`.
+
+O teste gera dois sinais FM separados por `25 kHz`, com tons de audio diferentes e um transmissor quatro vezes mais forte. Ele exige:
+
+- duas deteccoes estaveis e distintas na FFT/tracking;
+- rejeicao RF do canal adjacente de pelo menos `35 dB`;
+- isolamento entre os tons demodulados de pelo menos `20 dB` em cada receptor.
+
+Executar com:
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+Esse teste valida o DSP digital. Validacao final com Talkabouts reais ainda deve considerar saturacao do front-end, ganho do SDR, imagens e perdas de amostras.
